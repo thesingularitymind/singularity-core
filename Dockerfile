@@ -62,6 +62,7 @@ COPY config ./config
 COPY lib ./lib
 COPY src ./src
 COPY vendor ./vendor
+COPY skills ./skills
 COPY site-patch ./site-patch
 
 # Persistent volume mount point on Railway
