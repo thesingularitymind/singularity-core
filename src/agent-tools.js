@@ -837,9 +837,13 @@ export function createAgentToolRunner({
 
       if (name === "write_file") {
         const full = safeProjectPath(projectsRoot, args.path);
+        // Never let a missing or empty content argument silently wipe a file to 0 bytes.
+        if (typeof args.content !== "string" || args.content.length === 0) {
+          return { ok: false, path: args.path, error: "write_file needs a non-empty content string with the full file content. Nothing was written and the existing file was left unchanged. Call write_file again with the complete content." };
+        }
         mkdirSync(path.dirname(full), { recursive: true });
-        writeFileSync(full, String(args.content ?? ""), "utf8");
-        return { ok: true, path: args.path, bytes: Buffer.byteLength(String(args.content ?? ""), "utf8") };
+        writeFileSync(full, args.content, "utf8");
+        return { ok: true, path: args.path, bytes: Buffer.byteLength(args.content, "utf8") };
       }
 
       if (name === "run_command") {
