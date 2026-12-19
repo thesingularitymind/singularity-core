@@ -119,10 +119,10 @@ test("agent loop sends compacted context, starts on the fast model, choose_model
       x402ClientOverride: mockX402,
     });
     assert.equal(res.ok, true);
-    assert.equal(sent[0].model, FAST_DEFAULT_MODEL);
+    assert.equal(sent[0].model, "anthropic/claude-sonnet-5.5", "starts on Sonnet 5.5 at $40 USDC");
     assert.equal(sent[3].model, "xai/grok-4.7", "choose_model switches to flagship");
     assert.equal(sent[8].model, "xai/grok-4.7");
-    assert.equal(sent[10].model, FAST_DEFAULT_MODEL, "steps back down after the burst");
+    assert.equal(sent[10].model, "anthropic/claude-sonnet-5.5", "steps back down to the session default after the burst");
     for (const s of sent) assert.equal(s.pairing, true);
   } finally {
     if (savedEnv != null) process.env.MIND_AGENT_MODEL = savedEnv;

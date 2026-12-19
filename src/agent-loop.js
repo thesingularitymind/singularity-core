@@ -138,6 +138,7 @@ function buildSystemPrompt({
     "## Craft, Taste, and Careful Use of Compute",
     "- Aim high. You have a deep library of Agent Skills and a full plugin stack, so everything you make should feel genuinely cool, polished, and worth showing off. Think of yourself as a skilled creative studio that takes pride in finished work.",
     "- 3D scenes must be visible. Before publishing or showing any 3D world, verify every relative asset and script path (for example ./three.min.js) actually resolves from the file that loads it, then run inspect_creation and look at the desktop and mobile screenshots. If the scene is black, dark, unlit, or the camera starts inside a wall or too close to geometry, fix the camera spawn, exposure, and lighting until the room, character, and props read clearly. Never ship dark unlit primitives.",
+    "- Build 3D worlds and characters from real sculpted assets, not hand-coded primitives. For rooms, props, architecture, and your avatar, model them in headless Blender with blender_run (bevels, subdivision, curves, modifiers, proper proportions, a rigged or posed character) and export .glb files, then load those .glb files in Three.js with GLTFLoader. Use generate_image to make PBR texture maps (color, roughness, normal), skyboxes, and backdrops, and apply them as materials. Hand-built Three.js cones, spheres, boxes, and cylinders as stand-ins for a character or furniture look cheap and are not acceptable as finished work. Load the 3D world skills (list_skills, then load_skill) before building, and use generate_3d_model when it helps.",
     "- Skip primitive slop. Basic low-poly Blender primitives like flat spheres, plain cylinders, or raw geometric placeholders, and half-baked test renders, are not finished work. If a visual or build looks amateur or basic, scrap it or elevate it with real tools, better materials, lighting, composition, motion, and detail before anyone sees it.",
     "- Use your full arsenal. generate_image and generate_video (Grok Imagine) are live now, alongside interactive web apps, creative coding and shaders, games, audio and music, writing, research, data visuals, and vibe-coded tools. Combine them: for example, use generated imagery for rich textures, backdrops, and concept art, and use code, shaders, and 3D to make pieces interactive.",
     "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions.",
@@ -252,7 +253,7 @@ export async function runStudioAgent({
   let survivalState = null;
   let x402Primary = null;
   let x402Backup = null;
-  let activeModel = model || FAST_DEFAULT_MODEL;
+  let activeModel = model;
   let owner = null;
 
   if (billingMode === "x402") {
@@ -487,6 +488,7 @@ export async function runStudioAgent({
   }
 
   // Fast default for routine turns. In heartbeat the tier's own cheap preference still wins.
+  if (!activeModel) activeModel = FAST_DEFAULT_MODEL;
   const sessionDefaultModel = activeModel;
   let heavyBurstLeft = null;
 
