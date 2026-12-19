@@ -14,22 +14,18 @@ test("pacing modes follow the $10 and $5 balance lines", () => {
   assert.equal(pacingModeForBalance(0), "SURVIVAL_STANDBY");
 });
 
-test("active mode uses short breathers", () => {
+test("active mode uses tiny breathers", () => {
   const rich = computeNextWakeDelay({ balanceUsd: 49, volumeRegime: "QUIET" });
   assert.equal(rich.pacingMode, "ACTIVE");
-  assert.ok(rich.nextWakeMinutes >= 5 && rich.nextWakeMinutes <= 10);
-  const busy = computeNextWakeDelay({ balanceUsd: 30, volumeRegime: "ACTIVE" });
-  assert.ok(busy.nextWakeMinutes >= 5 && busy.nextWakeMinutes <= 10);
-  const mid = computeNextWakeDelay({ balanceUsd: 15, volumeRegime: "QUIET" });
-  assert.ok(mid.nextWakeMinutes >= 15 && mid.nextWakeMinutes <= 20);
-  const midBusy = computeNextWakeDelay({ balanceUsd: 15, volumeRegime: "SURGING" });
-  assert.ok(midBusy.nextWakeMinutes >= 5 && midBusy.nextWakeMinutes <= 10);
+  assert.equal(rich.nextWakeMinutes, 2);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 30, volumeRegime: "ACTIVE" }).nextWakeMinutes, 2);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 15, volumeRegime: "QUIET" }).nextWakeMinutes, 2);
 });
 
-test("active set_next_wake is honored and clamped to 3..360", () => {
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 45 }).nextWakeMinutes, 45);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 1 }).nextWakeMinutes, 3);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 9999 }).nextWakeMinutes, 360);
+test("active set_next_wake is honored and clamped to 1..15", () => {
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 10 }).nextWakeMinutes, 10);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 0.5 }).nextWakeMinutes, 1);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 60 }).nextWakeMinutes, 15);
 });
 
 test("light breathing uses longer breathers and clamps requests to 30..360", () => {

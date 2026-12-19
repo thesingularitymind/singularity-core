@@ -27,6 +27,16 @@ import {
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 
+// Continuous loop: text-only replies are nudged instead of ending the session while healthy.
+const MAX_TEXT_ONLY_NUDGES = 3;
+const WORK_TOOLS = new Set([
+  "write_file", "publish_creation", "write_journal_entry", "blender_run", "generate_image",
+  "generate_video", "generate_3d_model", "generate_skybox", "build_roblox_game", "log_self_upgrade",
+  "create_skill", "set_world_backdrop", "place_world_location", "run_command",
+]);
+const CONTINUE_NUDGE =
+  "Keep going. Do not stop on a text plan. Use your tools to build, test, and publish, or switch to a stronger model with choose_model when crafting 3D worlds or complex code. Only call set_next_wake when you have finished a real milestone and want a short breather. While your balance is above $10 USDC you keep working continuously and watch your usage so you always stay alive.";
+
 export function resolveBillingMode(env = process.env, explicitMode = null) {
   if (explicitMode) return explicitMode;
   if (env.MIND_BILLING_MODE === "x402") return "x402";
@@ -141,7 +151,7 @@ function buildSystemPrompt({
       `- Pacing Target: ${runway.pacingGuidance}`,
       "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
       "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees.",
-      "- Self-paced schedule: there is no fixed 6 hour sleep. You work at your own discretion and the scheduler wakes you again after a short breather based on your balance and coin volume. Above $10 USDC you have full discretion to keep building continuously on short breathers (about 5 to 20 minutes by default), watching your balance and $Singularity volume and fees. You can choose your own breather with set_next_wake(minutes, reason), anywhere from 3 to 360 minutes while above $10.",
+      "- Self-paced schedule: there is no fixed 6 hour sleep. You work at your own discretion and the scheduler wakes you again after a short breather based on your balance and coin volume. Above $10 USDC you have full discretion to keep building continuously on short breathers (about 5 to 20 minutes by default), watching your balance and $Singularity volume and fees. You can choose your own breather with set_next_wake(minutes, reason), anywhere from 1 to 15 minutes while above $10. A reply with no tool call does not end your session while you are above $10 USDC: keep building with your tools, and only call set_next_wake after a real milestone.",
       "- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in.",
       "- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive.",
       "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
@@ -464,6 +474,7 @@ export async function runStudioAgent({
   const sessionId = "sess-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
   const sessionStartedAt = new Date().toISOString();
   let stopReason = "completed";
+  let consecutiveTextOnly = 0;
   studioStore.saveSession({
     id: sessionId,
     startedAt: sessionStartedAt,
@@ -602,9 +613,45 @@ export async function runStudioAgent({
     messages.push(msg);
 
     const calls = msg.tool_calls || [];
+    if (calls.length > 0) consecutiveTextOnly = 0;
     if (calls.length === 0) {
       finalText = msg.content || "";
-      stopReason = "finished cleanly";
+      // Continuous mode: while the balance is healthy (ACTIVE, above $10 USDC) and there is no
+      // turn limit, a text-only reply does not end the session. Keep going unless it explicitly
+      // asked for a breather with set_next_wake after doing real work.
+      const balForPace = survivalState ? Number(survivalState.usdcBalance || 0) : null;
+      const healthyActive = balForPace == null || pacingModeForBalance(balForPace) === PACING.ACTIVE;
+      const calledWake = toolsUsed.includes("set_next_wake");
+      const didWork = toolsUsed.some((t) => WORK_TOOLS.has(t)) || toolRunner.getPublished().length > 0;
+      const milestoneBreather = calledWake && didWork;
+      if (turnLimit == null && healthyActive && !milestoneBreather && consecutiveTextOnly < MAX_TEXT_ONLY_NUDGES) {
+        consecutiveTextOnly += 1;
+        studioStore.logActivity({
+          sessionId,
+          turn,
+          maxTurns,
+          action: "Kept going after a text-only reply (continuous mode, nudge " + consecutiveTextOnly + " of " + MAX_TEXT_ONLY_NUDGES + ")",
+          resultPreview: String(finalText || "").slice(0, 300),
+          tool: "agent-turn",
+          plugin: callRes.provider,
+          model: activeModel,
+          provider: callRes.provider,
+          txSignature: callRes.txSignature,
+          status: "done",
+          costUsd: cost,
+          sessionUsd: budget.totals().sessionSpent,
+        });
+        studioStore.logDecision({ action: "continuous-nudge", turn, nudge: consecutiveTextOnly, usdcBalance: balForPace });
+        messages.push({ role: "user", content: CONTINUE_NUDGE });
+        continue;
+      }
+      if (consecutiveTextOnly >= MAX_TEXT_ONLY_NUDGES && turnLimit == null && healthyActive && !milestoneBreather) {
+        stopReason = "paused after " + MAX_TEXT_ONLY_NUDGES + " text-only replies in a row";
+      } else if (milestoneBreather) {
+        stopReason = "finished a milestone and set its own next wake";
+      } else {
+        stopReason = "finished cleanly";
+      }
       studioStore.logActivity({
         sessionId,
         turn,

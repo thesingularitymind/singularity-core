@@ -1,6 +1,6 @@
 // Self-paced wake scheduling for The Singularity Core.
 // Replaces the old fixed 6 hour sleep with balance and volume aware breathers.
-//   ACTIVE            balance > $10  : keep working on short breathers (about 5 to 20 min), or its own choice
+//   ACTIVE            balance > $10  : keep working continuously, tiny breathers (about 2 min), its own choice clamped to 1 to 15 min
 //   LIGHT_BREATHING   $5 < balance <= $10 : small low-cost work only, longer breathers (45 to 90 min)
 //   SURVIVAL_STANDBY  balance <= $5  : quiet standby, check every 3 hours until fees arrive
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
@@ -56,19 +56,12 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
       wakeReason = "Light breathing: honored its own set_next_wake request (clamped to 30 to 360 minutes)";
     }
   } else {
-    if (bal >= 25 || busy) {
-      minutes = busy ? 5 : 8;
-      wakeReason = busy
-        ? "Active: healthy balance and live coin volume, short breather before the next session"
-        : "Active: healthy balance above $25 USDC, short breather before the next session";
-    } else {
-      minutes = 18;
-      wakeReason = "Active: balance between $10 and $25 USDC and volume quiet, slightly longer breather";
-    }
+    minutes = 2;
+    wakeReason = "Active: healthy balance above $10 USDC, tiny breather before continuing";
     if (hasReq) {
-      minutes = clamp(reqNum, 3, 360);
+      minutes = clamp(reqNum, 1, 15);
       honoredRequest = true;
-      wakeReason = "Active: honored its own set_next_wake request (clamped to 3 to 360 minutes)";
+      wakeReason = "Active: honored its own set_next_wake request (clamped to 1 to 15 minutes)";
     }
   }
   minutes = Math.round(minutes * 100) / 100;

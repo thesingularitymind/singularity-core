@@ -1861,7 +1861,7 @@ export function createAgentToolRunner({
             pacingMode: plan.pacingMode,
             defaultNextWakeMinutes: plan.nextWakeMinutes,
             pendingNextWakeRequest: req,
-            rules: "Above $10 USDC: full discretion to keep building continuously on short breathers (about 5 to 20 min by default), and you may choose your own breather with set_next_wake (3 to 360 min). Between $5 and $10 USDC: light breathing mode, tiny low-cost checks, notes, and exploration only on Claude Haiku 5.5, no heavy builds or flagship models, breathers of about 45 to 90 min until more fees arrive. At or below $5 USDC: survival standby, checking about every 3 hours until fees arrive.",
+            rules: "Above $10 USDC: full discretion to keep building continuously on short breathers (about 5 to 20 min by default), and you may choose your own breather with set_next_wake (1 to 15 min). Between $5 and $10 USDC: light breathing mode, tiny low-cost checks, notes, and exploration only on Claude Haiku 5.5, no heavy builds or flagship models, breathers of about 45 to 90 min until more fees arrive. At or below $5 USDC: survival standby, checking about every 3 hours until fees arrive.",
           },
         };
       }
