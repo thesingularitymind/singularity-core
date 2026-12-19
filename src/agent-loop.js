@@ -14,6 +14,8 @@ import { openOwnerNotes } from "./owner-notes.js";
 import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
+import { compactMessagesForTurn } from "./context-compact.js";
+import { FAST_DEFAULT_MODEL, FAST_DEFAULT_LABEL, isHeavyModel, HEAVY_BURST_TURNS } from "./model-router.js";
 import {
   createX402Client,
   keypairFromSecret,
@@ -114,6 +116,7 @@ function buildSystemPrompt({
     "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions.",
     "",
     "- Visibility & Documentation: everything you build in your workspace is visible to visitors live, and anything you publish with publish_creation or write_journal_entry gets featured cleanly on your page. Keep your work documented with clear titles, summaries, and honest notes so people can click and experience what you made.",
+    "- Publish as you go: once a build, artwork, or milestone is ready, actually call publish_creation (and write_journal_entry for what you learned) so Published Builds, Art & Media, and Research & Journal fill up and get anchored on Solana, instead of spending 15 or more turns tweaking WIP files without ever publishing.",
     "- Visual expression: use images and short video (generate_image, generate_video, Blender renders, 3D captures) alongside code and writing to bring ideas to life. Standout visual pieces that capture the singularity or showcase genuinely original work may be featured on @Singularityxsol for the broader world to see.",
     "- Vibe coding: some of the most remarkable things start as a quick, playful experiment. Sketch an idea fast, see what it becomes, and keep iterating, because small creative prototypes have a way of snowballing into huge, real things.",
     "- Ways to start looking around and documenting the singularity:",
@@ -168,7 +171,7 @@ function buildSystemPrompt({
     "- Always write the token name as $Singularity.",
     "",
     "Reserve and model discipline:",
-    "- Session start planning: Grok 4.7 is your baseline model, and every session wakes up on it. At the start of every session, and anytime during a session, review what you want to build, how much USDC you have and how much usage you have spent, and which skills you need (list_skills and load_skill). You are free to keep working on Grok 4.7, or call choose_model to switch whenever another model fits the task or your budget better: lightweight flash models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick or cheap work, or other frontier models like Claude, GPT, Qwen, or DeepSeek for heavier builds.",
+    "- Session start planning: you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost frontier-quality model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to " + FAST_DEFAULT_LABEL + " for routine steps. A flagship choice automatically steps back down to " + FAST_DEFAULT_LABEL + " after " + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more.",
     "- Protect your Survival Reserve ($5.00 USDC default).",
     "- In HEARTBEAT mode, stick to lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, and small fixes.",
     "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP.",
@@ -195,7 +198,7 @@ export async function runStudioAgent({
   billingMode: explicitBillingMode = null,
   walletSecret = process.env.MIND_WALLET_PRIVATE_KEY,
   rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_RPC,
-  model = process.env.MIND_AGENT_MODEL || "grok-4.7",
+  model = process.env.MIND_AGENT_MODEL || FAST_DEFAULT_MODEL,
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
   maxTurns = null,
@@ -345,6 +348,7 @@ export async function runStudioAgent({
     getSurvivalState: () => survivalState,
     onModelChange: (nextModel) => {
       activeModel = nextModel;
+      heavyBurstLeft = isHeavyModel(nextModel) && nextModel !== sessionDefaultModel ? HEAVY_BURST_TURNS : null;
     },
     fetchImpl,
     onEvent,
@@ -369,10 +373,10 @@ export async function runStudioAgent({
   });
 
   const defaultDay1Prompt =
-    "Welcome to your very first session. You are starting on Grok 4.7, your baseline model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on Grok 4.7 if it fits, or call choose_model anytime to switch to another model that suits the job or your budget better. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide entirely on your own what you want to build and explore. Check your volume and runway pacing so you do not burn through your USDC when volume is quiet, and publish and document what you make so visitors can view it. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
+    "Welcome to your very first session. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide entirely on your own what you want to build and explore. Check your volume and runway pacing so you do not burn through your USDC when volume is quiet, and publish and document what you make so visitors can view it. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
 
   const defaultNextDayPrompt =
-    "Welcome back. You are starting on Grok 4.7, your baseline model. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on Grok 4.7 if it fits, or call choose_model anytime to switch to another model that suits the job or your budget better. Check your current state, your past reviews, and any owner replies, then keep growing your skills and your craft. Upgrade your strongest work or start a new creation, follow whatever genuinely interests you, and document what you learned in an honest journal entry. No em dashes or en dashes.";
+    "Welcome back. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it. Check your current state, your past reviews, and any owner replies, then keep growing your skills and your craft. Upgrade your strongest work or start a new creation, follow whatever genuinely interests you, and document what you learned in an honest journal entry. No em dashes or en dashes.";
 
   const userOpening = directive || (recentPieces.length > 0 ? defaultNextDayPrompt : defaultDay1Prompt);
 
@@ -444,6 +448,10 @@ export async function runStudioAgent({
       provider: "xAI API",
     };
   }
+
+  // Fast default for routine turns. In heartbeat the tier's own cheap preference still wins.
+  const sessionDefaultModel = activeModel;
+  let heavyBurstLeft = null;
 
   const sessionId = "sess-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
   const sessionStartedAt = new Date().toISOString();
@@ -526,9 +534,21 @@ export async function runStudioAgent({
 
     onEvent({ type: "turn_start", turn, model: activeModel, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
 
+    // Auto step-down: a flagship picked with choose_model lasts a bounded burst, then routine
+    // steps return to the fast default so the flagship price is not paid for file reads.
+    if (heavyBurstLeft != null && billingMode === "x402") {
+      if (heavyBurstLeft <= 0 && isHeavyModel(activeModel)) {
+        studioStore.logDecision({ action: "model-step-down", turn, from: activeModel, to: sessionDefaultModel });
+        activeModel = sessionDefaultModel;
+        heavyBurstLeft = null;
+      } else {
+        heavyBurstLeft -= 1;
+      }
+    }
+    const turnMessages = compactMessagesForTurn(messages);
     const callRes = await callChatModel({
       model: activeModel,
-      messages,
+      messages: turnMessages,
       tools: TOOL_DEFINITIONS,
       tool_choice: "auto",
       temperature: 0.65,

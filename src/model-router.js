@@ -176,3 +176,20 @@ export function modelCatalog({ usdcBalance = null, solBalance = null, mode = "x4
     howToChoose: "Pass explicitModel to pick one yourself, or let selectModel choose by task, vision, tools, and budget.",
   };
 }
+
+// Cost-aware default routing for the autonomous Core.
+// Claude Haiku 5.5 on BlockRun Solana: $0.10 / $0.50 per 1M tokens (vs Grok 4.7 at $2 / $6),
+// verified Dec 18, 2026 against GET https://sol.blockrun.ai/api/v1/models. Flagship models stay
+// available through choose_model for high-craft work.
+export const FAST_DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
+export const FAST_DEFAULT_LABEL = "Claude Haiku 5.5";
+export const HEAVY_BURST_TURNS = 6;
+const HEAVY_MODELS = new Set([
+  "xai/grok-4.7", "xai/grok-4.6", "xai/grok-4.5", "xai/grok-4.3",
+  "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5",
+  "openai/gpt-6.2-sol", "openai/gpt-5.3-codex", "moonshot/kimi-k3.1-pro",
+]);
+export function isHeavyModel(id) {
+  const s = String(id || "").trim().toLowerCase();
+  return HEAVY_MODELS.has(s) || HEAVY_MODELS.has("xai/" + s);
+}
