@@ -99,10 +99,11 @@ function runSession(reason) {
   let out = "";
   child.stdout.on("data", (d) => { out += d; if (out.length > 20000) out = out.slice(-20000); });
   child.stderr.on("data", (d) => process.stderr.write(d));
-  const timeoutMs = Number(process.env.MIND_SESSION_TIMEOUT_MIN || 45) * 60000;
-  const killer = setTimeout(() => { log("session timeout, stopping child"); child.kill("SIGTERM"); }, timeoutMs);
+  // No session time limit by default (0 = unlimited). Set MIND_SESSION_TIMEOUT_MIN > 0 only if a limit is wanted.
+  const timeoutMin = Number(process.env.MIND_SESSION_TIMEOUT_MIN || 0);
+  const killer = timeoutMin > 0 ? setTimeout(() => { log("session timeout, stopping child"); child.kill("SIGTERM"); }, timeoutMin * 60000) : null;
   child.on("close", (code) => {
-    clearTimeout(killer);
+    if (killer) clearTimeout(killer);
     schedule.running = false;
     let parsed = null;
     try { parsed = JSON.parse(out); } catch {}

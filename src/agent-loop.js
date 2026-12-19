@@ -129,6 +129,7 @@ function buildSystemPrompt({
       `- Fee Outlook: ${runway.feeOutlook} (est. daily AI share: ${runway.estDailyAiFeeLowUsd.toFixed(2)} to ${runway.estDailyAiFeeHighUsd.toFixed(2)}/day)`,
       `- Pacing Target: ${runway.pacingGuidance}`,
       "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
+      "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
@@ -190,7 +191,7 @@ export async function runStudioAgent({
   model = process.env.MIND_AGENT_MODEL || "grok-4.7",
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
-  maxTurns = 40,
+  maxTurns = null,
   sessionCapUsd = null,
   directive = null,
   walletBudgetOverride = null,
@@ -212,9 +213,9 @@ export async function runStudioAgent({
   let x402Primary = null;
   let x402Backup = null;
   let activeModel = model;
+  let owner = null;
 
   if (billingMode === "x402") {
-    let owner = null;
     if (!x402ClientOverride) {
       if (!walletSecret) {
         return { ok: false, skipped: true, reason: "MIND_WALLET_PRIVATE_KEY missing in x402 mode" };
@@ -275,12 +276,9 @@ export async function runStudioAgent({
   // In x402 mode, there is NO fake $0.75/day cap: live USDC balance + coin-volume pacing IS the budget.
   const budgetCfg = cap.cfg.buildBudgetMode || {};
   const volumePacedCap = runway && runway.sessionSoftCapUsd > 0 ? runway.sessionSoftCapUsd : (survivalState?.recommendedSessionCapUsd ?? null);
-  const effectiveSessionCap =
-    billingMode === "x402" && survivalState
-      ? sessionCapUsd != null
-        ? Math.min(sessionCapUsd, volumePacedCap || survivalState.recommendedSessionCapUsd)
-        : (volumePacedCap || survivalState.recommendedSessionCapUsd)
-      : sessionCapUsd;
+  // The coin-volume pacing target is guidance in the prompt only, not a hard stop.
+  // In x402 mode the only hard funding boundary is the $5 reserve floor (checked live each step).
+  const effectiveSessionCap = sessionCapUsd != null ? sessionCapUsd : null;
 
   const budget = openBudgetLedger(dataDir, {
     budgetUsdPerDay: billingMode === "x402" ? 10000 : (budgetCfg.budgetUsdPerDay ?? 0.75),
@@ -470,21 +468,43 @@ export async function runStudioAgent({
   });
 
   try {
-  for (let turn = 1; turn <= maxTurns; turn++) {
+  const turnLimit = Number.isFinite(Number(maxTurns)) && Number(maxTurns) > 0 ? Number(maxTurns) : null;
+  maxTurns = turnLimit;
+  let sessionStartBalance = survivalState ? Number(survivalState.usdcBalance || 0) : null;
+  for (let turn = 1; turnLimit == null || turn <= turnLimit; turn++) {
     turns = turn;
     studioStore.saveActiveSession({
       running: true,
       turn,
       maxTurns,
       model: activeModel,
-      currentStep: "Planning next build step (turn " + turn + "/" + maxTurns + ")",
+      currentStep: "Planning next build step (step " + turn + ")",
       activeTool: "reasoning",
       sessionSpentUsd: budget.totals().sessionSpent,
       survivalTier: survivalState?.tier || null,
     });
+    // Funding boundary: never spend the quiet $5 reserve. If the session started above it,
+    // stop once live USDC reaches $5. If it started inside the reserve, allow lean small work
+    // until the balance falls about 10% below where this session started.
+    if (billingMode === "x402" && owner && !walletBudgetOverride && turn > 1) {
+      try {
+        const wb = await readWalletBudget({ owner: owner.publicKey.toBase58(), rpcUrl, fetchImpl });
+        const liveNow = Number(wb.usdc ?? wb.usdcBalance ?? NaN);
+        if (Number.isFinite(liveNow)) {
+          const floor = Number(survivalState?.survivalFloorUsd ?? 5);
+          const hitFloor = sessionStartBalance > floor ? liveNow <= floor : liveNow <= Math.max(0.05, sessionStartBalance * 0.9);
+          if (hitFloor) {
+            stopReason = "reached the $" + floor.toFixed(2) + " reserve floor ($" + liveNow.toFixed(2) + " USDC left)";
+            studioStore.logDecision({ action: "reserve-floor-stop", turn, usdcBalance: liveNow });
+            break;
+          }
+          survivalState = evaluateSurvivalTier(liveNow);
+        }
+      } catch {}
+    }
     const check = budget.canSpend({ estimatedUsd: billingMode === "x402" ? 0.002 : 0.02, channel: "web-creations" });
     if (!check.allowed) {
-      stopReason = "pacing cap reached (" + check.reason + ")";
+      stopReason = "budget stop (" + check.reason + ")";
       onEvent({ type: "budget_stop", reason: check.reason, turn });
       studioStore.logDecision({ action: "session-budget-stop", turn, reason: check.reason });
       break;
@@ -627,7 +647,7 @@ export async function runStudioAgent({
   } finally {
     const finAt = new Date().toISOString();
     const pubList = toolRunner.getPublished();
-    const finalStopReason = stopReason === "completed" && turns >= maxTurns ? "reached max turns (" + maxTurns + ")" : stopReason;
+    const finalStopReason = stopReason === "completed" && maxTurns != null && turns >= maxTurns ? "reached max turns (" + maxTurns + ")" : stopReason;
     studioStore.saveSession({
       id: sessionId,
       startedAt: sessionStartedAt,

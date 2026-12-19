@@ -594,7 +594,7 @@
       statusSub.textContent = "Live page and APIs online. Waiting for owner go-ahead to start next build session.";
     } else if (active) {
       pill.classList.add("live");
-      statusText.textContent = "BUILDING LIVE - TURN " + (active.turn || 1) + "/" + (active.maxTurns || 40);
+      statusText.textContent = "BUILDING LIVE - STEP " + (active.turn || 1);
       statusSub.textContent = clean(active.currentStep || "Working on current build");
     } else if (bal > 0.01) {
       pill.classList.add("live");
@@ -776,9 +776,9 @@
       const title = gid === "pre-funding"
         ? "Pre-Funding Startup Checks ($0 USDC)"
         : sess
-          ? ("Session " + fmtTime(sess.startedAt) + " (" + sess.turns + "/" + sess.maxTurns + " turns)")
+          ? ("Session " + fmtTime(sess.startedAt) + " (" + sess.turns + " steps)")
           : (gid === "session-1" && data.activeSession && !data.activeSession.running
-            ? ("Session 1 (" + (data.activeSession.turn || 12) + "/" + (data.activeSession.maxTurns || 12) + " turns, ended at turn cap)")
+            ? ("Session 1 (" + (data.activeSession.turn || 12) + " steps)")
             : "Session Activity");
       const metaStr = sess
         ? (fmtUsd(sess.spentUsd, 4) + " USDC | " + clean(sess.stopReason || "completed") + (sess.publishedCount ? " | " + sess.publishedCount + " published" : ""))
@@ -788,7 +788,7 @@
       for (const a of events) {
         const idx = raw.indexOf(a);
         const chips = [];
-        if (a.turn != null) chips.push('<span class="chip">Turn ' + esc(a.turn) + (a.maxTurns ? "/" + esc(a.maxTurns) : "") + '</span>');
+        if (a.turn != null) chips.push('<span class="chip">Step ' + esc(a.turn) + '</span>');
         if (a.model) chips.push('<span class="chip">' + esc(prettyModel(a.model)) + '</span>');
         if (a.costUsd > 0) chips.push('<span class="chip cost">' + fmtUsd(a.costUsd, 4) + ' USDC</span>');
         if (a.status === "error") chips.push('<span class="chip err">error</span>');
@@ -959,7 +959,7 @@
     const sessCards = sessions.map((s) =>
       '<article class="card">' +
       '<div class="card-top"><span>SESSION</span><span>' + esc(fmtTime(s.startedAt)) + '</span></div>' +
-      '<h3 class="card-title">' + esc(s.turns) + '/' + esc(s.maxTurns) + ' turns | ' + esc(fmtUsd(s.spentUsd, 4)) + ' USDC</h3>' +
+      '<h3 class="card-title">' + esc(s.turns) + ' steps | ' + esc(fmtUsd(s.spentUsd, 4)) + ' USDC</h3>' +
       '<p class="card-copy">Outcome: ' + esc(clean(s.stopReason || (s.running ? "running" : "completed"))) + (s.publishedCount ? " | Published: " + esc(s.publishedTitles.join(", ")) : "") + '</p>' +
       '</article>'
     ).join("");

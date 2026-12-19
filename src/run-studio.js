@@ -11,7 +11,10 @@ const arg = (k, d = null) => {
 };
 
 const dataDir = path.resolve(ROOT, arg("--data", process.env.MIND_DATA_DIR || "/data"));
-const maxTurns = Number(arg("--max-turns", process.env.MIND_MAX_TURNS || "40"));
+// 0, unset, or non-numeric = no turn limit: the Core keeps working until it finishes on its own
+// or its USDC balance reaches the $5 reserve floor.
+const rawMaxTurns = Number(arg("--max-turns", process.env.MIND_MAX_TURNS || "0"));
+const maxTurns = Number.isFinite(rawMaxTurns) && rawMaxTurns > 0 ? rawMaxTurns : null;
 const sessionCapUsd = arg("--max-usd") != null ? Number(arg("--max-usd")) : (process.env.MIND_SESSION_CAP_USD ? Number(process.env.MIND_SESSION_CAP_USD) : null);
 const model = arg("--model", process.env.MIND_AGENT_MODEL || "grok-4.7");
 const directive = arg("--directive", null);
