@@ -66,7 +66,6 @@ COPY site-patch ./site-patch
 
 # Persistent volume mount point on Railway
 RUN mkdir -p /data/studio/projects /data/studio/previews /data/studio/quarantine /data/articles
-VOLUME ["/data"]
 
 # Default command runs the web + scheduler service (src/server.js). Manual studio session: node src/run-studio.js --data /data. Daily journal:
 #   node src/run.js --data /data --chain rpc --hydrate-site --publish
