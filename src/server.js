@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Production web + scheduler service for The Singularity Mind (Railway).
+// Production web + scheduler service for The Singularity Core (Railway).
 // Serves the unified Mind page, the live studio API, generated artifacts, and /health,
 // and runs the autonomous studio agent on a schedule within the daily and monthly budget caps.
 import http from "node:http";
@@ -10,7 +10,11 @@ import { openStudioStore } from "./studio-store.js";
 import { openStore } from "./store.js";
 import { openBudgetLedger } from "./budget.js";
 import { detectPlugins } from "./plugins/registry.js";
-import { resolveAuthorName } from "./toolkit/writing.js";
+import { openOwnerNotes, verifyOwnerToken } from "./owner-notes.js";
+import { pathToFileURL } from "node:url";
+import { listSkills } from "./skills-manager.js";
+import { evaluateSurvivalTier } from "./survival-tiers.js";
+import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -74,7 +78,8 @@ function log(...a) { console.log("[mind-server]", ...a); }
 
 function runSession(reason) {
   if (schedule.running) return false;
-  if (!process.env.XAI_API_KEY) { log("skip session (" + reason + "): XAI_API_KEY not set"); return false; }
+  const hasX402 = Boolean(process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1");
+  if (!process.env.XAI_API_KEY && !hasX402) { log("skip session (" + reason + "): neither XAI_API_KEY nor x402 wallet configured"); return false; }
   schedule.running = true;
   schedule.lastRunAt = new Date().toISOString();
   schedule.runs++;
@@ -113,7 +118,8 @@ function runSession(reason) {
 function startScheduler() {
   const studio = openStudioStore(DATA_DIR);
   const startupEnabled = process.env.MIND_STARTUP_RUN !== "0";
-  if (startupEnabled && process.env.XAI_API_KEY && studio.pieces().length === 0) {
+  const startupHasX402 = Boolean(process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1");
+  if (startupEnabled && (process.env.XAI_API_KEY || startupHasX402) && studio.pieces().length === 0) {
     setTimeout(() => runSession("startup, no creations yet"), 5000);
   }
   if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
@@ -124,6 +130,41 @@ function startScheduler() {
     runSession("scheduled");
   }, ms).unref();
   log("scheduler enabled, every " + schedule.intervalHours + "h");
+
+  // Dormant funding wake-up detector: checks wallet balance every 60s when dormant ($0)
+  // so the Core wakes up within ~60s of receiving its first USDC funding instead of waiting 6h.
+  if (startupHasX402) {
+    let wakeOwner = null;
+    try { wakeOwner = keypairFromSecret(process.env.MIND_WALLET_PRIVATE_KEY).publicKey.toBase58(); } catch {}
+    if (wakeOwner) {
+      let lastKnownUsdc = 0;
+      const pollMs = Math.max(15000, Number(process.env.MIND_FUNDING_POLL_MS || 60000));
+      setInterval(async () => {
+        if (schedule.running) return;
+        try {
+          const b = await readWalletBudget({ owner: wakeOwner, rpcUrl: process.env.SOLANA_RPC_URL || undefined });
+          const bal = Number(b.usdc || 0);
+          const wasDormant = lastKnownUsdc <= 0.01;
+          lastKnownUsdc = bal;
+          if (wasDormant && bal > 0.01) {
+            log("funding detected: $" + bal.toFixed(2) + " USDC — waking up immediately");
+            try {
+              openStudioStore(DATA_DIR).logActivity({
+                action: "Funding detected ($" + bal.toFixed(2) + " USDC) — waking up to build live",
+                tool: "funding-watcher",
+                plugin: "Solana x402",
+                status: "done",
+              });
+            } catch {}
+            runSession("funding detected ($" + bal.toFixed(2) + " USDC)");
+          }
+        } catch {
+          // Transient RPC hiccup — will retry on next 60s tick
+        }
+      }, pollMs).unref();
+      log("funding wake-up watcher enabled (every " + Math.round(pollMs / 1000) + "s)");
+    }
+  }
 }
 
 // ---------- helpers ----------
@@ -208,16 +249,73 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === "/api/mind/studio" && (m === "GET" || m === "HEAD")) {
-      const naming = resolveAuthorName({ existingArticles: store.articles() });
-      const snap = studio.studioSnapshot({ name: naming.author, namingPhase: naming.phase, safetyGate: "strict-sandbox", autoPost: true });
+      const snap = studio.studioSnapshot({ name: "The Singularity Core", namingPhase: "permanent", safetyGate: "strict-sandbox", autoPost: true });
+      const x402Payments = readComputeLog(DATA_DIR, 100).reverse();
+      const computeSummary = summarizeComputeLog(DATA_DIR);
+      let liveWallet = null;
+      if (process.env.MIND_WALLET_PRIVATE_KEY) {
+        try { liveWallet = keypairFromSecret(process.env.MIND_WALLET_PRIVATE_KEY).publicKey.toBase58(); } catch {}
+      }
+      let cachedUsdc = Number(process.env.MIND_DEMO_USDC_BALANCE || 0);
+      if (liveWallet && process.env.MIND_DEMO_USDC_BALANCE == null) {
+        try {
+          const liveBudget = await readWalletBudget({ owner: liveWallet, rpcUrl: process.env.SOLANA_RPC_URL || undefined });
+          cachedUsdc = liveBudget.usdc;
+        } catch {
+          // RPC hiccup: fall back to the cached value instead of failing the page
+        }
+      }
+      const survival = evaluateSurvivalTier(cachedUsdc);
+      const skills = listSkills({ dataDir: DATA_DIR });
       return sendJson({
         ...snap,
         creations: snap.pieces,
         artifacts: listArtifacts(),
         budget: budgetSummary(),
-        wallet: journalWallet(),
+        wallet: liveWallet || journalWallet(),
+        skills,
+        survival,
+        reviews: snap.reviews || [],
+        x402Payments,
+        computeSummary,
+        totalUsdcSpent: computeSummary.totalUsdcSpent,
+        liveUsdcBalance: cachedUsdc,
+        activeSession: snap.activeSession || null,
+        liveStatus: (schedule.running || (snap.activeSession && snap.activeSession.running))
+          ? "BUILDING LIVE"
+          : (cachedUsdc > 0.01 ? "AWAKE" : "WAITING FOR FUNDING"),
+        billingMode: process.env.MIND_BILLING_MODE || (process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1" ? "x402" : "xai"),
         scheduler: { enabled: schedule.enabled, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt },
       });
+    }
+
+    if (p === "/api/mind/owner-notes" && (m === "GET" || m === "HEAD")) {
+      const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+      const statusFilter = u.searchParams.get("status") || undefined;
+      const notes = openOwnerNotes(DATA_DIR).list({ status: statusFilter });
+      return sendJson({ ok: true, count: notes.length, notes });
+    }
+
+    const ackMatch = p.match(/^\/api\/mind\/owner-notes\/([A-Za-z0-9_-]+)\/ack$/);
+    if (ackMatch && m === "POST") {
+      const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+      const chunks = [];
+      let total = 0;
+      for await (const ch of req) {
+        total += ch.length;
+        if (total > 16384) return sendJson({ error: "payload too large" }, 413);
+        chunks.push(ch);
+      }
+      let parsed = {};
+      if (chunks.length) {
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+        catch { return sendJson({ error: "invalid json" }, 400); }
+      }
+      const resAck = openOwnerNotes(DATA_DIR).ack(ackMatch[1], { status: parsed.status, reply: parsed.reply });
+      if (!resAck.ok) return sendJson({ error: resAck.error }, resAck.status || 400);
+      return sendJson({ ok: true, note: resAck.note });
     }
 
     if (p === "/api/mind/studio/feedback" && m === "GET") return sendJson({ feedback: studio.feedback() });

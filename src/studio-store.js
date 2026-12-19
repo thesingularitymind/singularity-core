@@ -1,4 +1,4 @@
-// Persistent local store for the Singularity Mind Living World, studio wall, build log, projects, requests, feedback, previews, and quarantine.
+// Persistent local store for The Singularity Core Living World, studio wall, build log, projects, requests, feedback, previews, and quarantine.
 import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { detectPlugins } from "./plugins/registry.js";
@@ -73,7 +73,7 @@ export function openStudioStore(dataDir) {
         title: String(entry.title || "").trim(),
         body: String(entry.body || "").trim(),
         mood: entry.mood || null,
-        author: entry.author || "The Singularity Mind",
+        author: entry.author || "The Singularity Core",
         anchor: entry.anchor || null,
         createdAt: entry.createdAt || new Date().toISOString(),
       };
@@ -97,6 +97,28 @@ export function openStudioStore(dataDir) {
       };
       list.unshift(item);
       writeJ("upgrades.json", list);
+      return item;
+    },
+    reviews() {
+      return readJ("reviews.json", []);
+    },
+    addReview(rev) {
+      const allowed = ["KEEP_UPGRADE", "PAUSE", "PIVOT_DROP"];
+      const verdict = allowed.includes(rev.verdict) ? rev.verdict : "KEEP_UPGRADE";
+      const list = this.reviews();
+      const item = {
+        id: rev.id || "rev-" + Date.now().toString(36),
+        project: String(rev.project || "home-world").trim(),
+        verdict,
+        reason: String(rev.reason || "").replace(/[\u2013\u2014]/g, ",").trim(),
+        qualityScore: rev.qualityScore != null ? Math.max(1, Math.min(10, Number(rev.qualityScore))) : null,
+        worthContinuing: verdict === "KEEP_UPGRADE",
+        usdcSpentSoFar: Number(Number(rev.usdcSpentSoFar || 0).toFixed(4)),
+        nextAction: rev.nextAction ? String(rev.nextAction).replace(/[\u2013\u2014]/g, ",").trim() : null,
+        timestamp: rev.timestamp || new Date().toISOString(),
+      };
+      list.unshift(item);
+      writeJ("reviews.json", list.slice(0, 100));
       return item;
     },
     usageSummary() {
@@ -193,6 +215,10 @@ export function openStudioStore(dataDir) {
         status: entry.status === "error" ? "error" : "done",
         costUsd: Number(Number(entry.costUsd || 0).toFixed(4)),
         sessionUsd: Number(Number(entry.sessionUsd || 0).toFixed(4)),
+        model: entry.model ? String(entry.model) : null,
+        provider: entry.provider ? String(entry.provider) : null,
+        txSignature: entry.txSignature ? String(entry.txSignature) : null,
+        verdict: entry.verdict ? String(entry.verdict) : null,
       };
       list.unshift(item);
       writeJ("activity.json", list.slice(0, 80));
@@ -234,6 +260,15 @@ export function openStudioStore(dataDir) {
       writeJ("feedback.json", fb);
       return fb.reactions[pieceId];
     },
+    activeSession() {
+      return readJ("active-session.json", null);
+    },
+    saveActiveSession(patch) {
+      const prev = this.activeSession() || {};
+      const next = { ...prev, ...patch, updatedAt: new Date().toISOString() };
+      writeJ("active-session.json", next);
+      return next;
+    },
     quarantined() {
       const qDir = p("quarantine");
       return readdirSync(qDir)
@@ -257,17 +292,19 @@ export function openStudioStore(dataDir) {
         world: this.world(),
         journal: this.journal(),
         upgrades: this.upgrades(),
+        reviews: this.reviews(),
         usage: this.usageSummary(),
         requests: this.requests(),
         featured,
         pieces: enriched,
         projects: this.projects(),
         activity: this.activity(),
+        activeSession: this.activeSession(),
         buildLog: this.decisions().slice(-30).reverse(),
         tools,
         plugins: detectPlugins(),
         quarantineCount: this.quarantined().length,
-        mind: mindMeta,
+        mind: { name: "The Singularity Core", namingPhase: "permanent", ...mindMeta },
       };
     },
   };

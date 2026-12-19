@@ -1,7 +1,7 @@
-// Real Autonomous Grok Tool-Calling Studio Agent for the Singularity Mind.
-// Grounded, anti-slop autonomous creative and engineering loop with 14 wired plugins,
-// vision self-review, persistent recursive self-improvement, strict zero-data-collection safety,
-// Solana SHA-256 anchoring, and real USD budget caps.
+// Real Autonomous Tool-Calling Studio Agent for The Singularity Core (v2).
+// Supports Solana x402 self-funding (BlockRun Solana primary + Dagon backup) with the 3-Tier
+// Survival & Growth Wallet System ($5.00 USDC Survival Floor), on-demand SKILL.md library,
+// Self-Review Keep-or-Pivot loop, vision self-review, Solana SHA-256 anchoring, and fallback xAI dev mode.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { loadCapabilities } from "./capabilities.js";
@@ -10,9 +10,25 @@ import { openStore } from "./store.js";
 import { openBudgetLedger, estimateChatCost } from "./budget.js";
 import { createAgentToolRunner, TOOL_DEFINITIONS } from "./agent-tools.js";
 import { detectPlugins } from "./plugins/registry.js";
-import { resolveAuthorName } from "./toolkit/writing.js";
+import { openOwnerNotes } from "./owner-notes.js";
+import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
+import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
+import {
+  createX402Client,
+  keypairFromSecret,
+  readWalletBudget,
+  DEFAULT_RPC,
+  GATEWAYS,
+} from "./x402-client.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+
+export function resolveBillingMode(env = process.env, explicitMode = null) {
+  if (explicitMode) return explicitMode;
+  if (env.MIND_BILLING_MODE === "x402") return "x402";
+  if (env.MIND_WALLET_PRIVATE_KEY && env.X402_ALLOW_PAYMENTS === "1") return "x402";
+  return "xai";
+}
 
 function describeActivity(fnName, fnArgs = {}) {
   const base = (p, fallback) => {
@@ -24,11 +40,11 @@ function describeActivity(fnName, fnArgs = {}) {
     case "write_file": return { action: "Edited " + base(fnArgs.path, "project file"), plugin: "Workspace" };
     case "read_file": return { action: "Inspected " + base(fnArgs.path, "project file"), plugin: "Workspace" };
     case "list_workspace": return { action: "Listed workspace files", plugin: "Workspace" };
-    case "run_command": return { action: "Ran build/test command", plugin: "Linux Runtime" };
-    case "generate_image": return { action: "Generated image " + base(fnArgs.filename, "image.png"), plugin: "xAI Image" };
-    case "generate_video": return { action: "Generated video " + base(fnArgs.filename, "clip.mp4"), plugin: "xAI Video" };
-    case "generate_3d_model": return { action: "Requested 3D model " + base(fnArgs.filename, "model.glb"), plugin: "Meshy / Tripo3D" };
-    case "generate_skybox": return { action: "Requested 360 skybox " + base(fnArgs.filename, "skybox.png"), plugin: "Blockade Skybox" };
+    case "run_command": return { action: "Ran build command", plugin: "Linux Runtime" };
+    case "generate_image": return { action: "Generated image " + base(fnArgs.filename, "image.png"), plugin: "Grok Image" };
+    case "generate_video": return { action: "Generated video " + base(fnArgs.filename, "clip.mp4"), plugin: "Grok Video" };
+    case "generate_3d_model": return { action: "Requested 3D model " + base(fnArgs.filename, "model.glb"), plugin: "3D Model" };
+    case "generate_skybox": return { action: "Requested 360 skybox " + base(fnArgs.filename, "skybox.png"), plugin: "Skybox 3D" };
     case "build_roblox_game": return { action: "Built Roblox place: " + clip(fnArgs.title || fnArgs.project, 44), plugin: "Roblox Builder" };
     case "blender_run": return { action: "Ran headless Blender render", plugin: "Headless Blender" };
     case "web_research": return { action: "Researched " + clip(fnArgs.source || "web", 20) + (fnArgs.query ? ": " + clip(fnArgs.query, 40) : ""), plugin: "Live Research" };
@@ -37,55 +53,92 @@ function describeActivity(fnName, fnArgs = {}) {
     case "write_journal_entry": return { action: "Published journal: " + clip(fnArgs.title, 48), plugin: "Solana Anchor" };
     case "log_self_upgrade": return { action: "Saved self-upgrade: " + clip(fnArgs.title, 48), plugin: "Self-Improvement" };
     case "request_permission": return { action: "Filed unlock request: " + clip(fnArgs.title, 48), plugin: "Unlock Queue" };
-    case "list_plugins": return { action: "Checked 14 wired plugins", plugin: "Plugin Registry" };
-    default: return { action: "Ran " + clip(fnName, 36), plugin: "xAI Grok Brain" };
+    case "list_plugins": return { action: "Checked active plugin loadout", plugin: "Plugin Registry" };
+    case "review_project": return { action: "Reviewed project " + clip(fnArgs.project, 36) + " [" + clip(fnArgs.verdict, 16) + "]", plugin: "Self-Review QA" };
+    case "choose_model": return { action: "Model router: " + clip(fnArgs.model || fnArgs.task || "inspect", 36), plugin: "Model Router" };
+    case "list_skills": return { action: "Listed installed Agent Skills", plugin: "Skill Library" };
+    case "load_skill": return { action: "Loaded playbook: " + clip(fnArgs.name, 36), plugin: "Skill Library" };
+    case "discover_github_skills": return { action: "Searched GitHub skills: " + clip(fnArgs.query, 36), plugin: "Skill Library" };
+    case "browse_skill_catalog": return { action: "Browsed skill catalog" + (fnArgs.query ? ": " + clip(fnArgs.query, 36) : ""), plugin: "Skill Library" };
+    case "inspect_github_skill": return { action: "Inspected GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
+    case "create_skill": return { action: "Authored its own skill: " + clip(fnArgs.name, 40), plugin: "Skill Library" };
+    case "send_owner_note": return { action: "Sent private note to creator", plugin: "Owner Inbox" };
+    case "install_github_skill": return { action: "Installed GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
+    default: return { action: "Ran " + clip(fnName, 36), plugin: "Mind Brain" };
   }
 }
 
-function buildSystemPrompt({ authorName, budgetSummary, mindState, upgrades, journal, requests, projects, recentPieces, plugins }) {
-  const activeNames = (plugins?.plugins || []).filter((p) => p.status === "active").map((p) => p.name);
-  const containerNames = (plugins?.plugins || []).filter((p) => p.status === "container-ready").map((p) => p.name);
-  const needsKeyNames = (plugins?.plugins || []).filter((p) => p.status === "needs-key").map((p) => p.name);
+function buildSystemPrompt({
+  authorName,
+  billingMode,
+  survivalState,
+  budgetSummary,
+  mindState,
+  upgrades,
+  reviews,
+  journal,
+  requests,
+  projects,
+  recentPieces,
+  plugins,
+  skills,
+  ownerReplies = [],
+}) {
+  const loadout = plugins?.activeLoadout || plugins?.plugins || [];
+  const activeNames = loadout.filter((p) => p.status === "active").map((p) => p.name);
+  const containerNames = loadout.filter((p) => p.status === "container-ready").map((p) => p.name);
+
+  const budgetLine =
+    billingMode === "x402" && survivalState
+      ? `Solana x402 Self-Funding Active | Live Balance: $${survivalState.usdcBalance.toFixed(2)} USDC | Tier: ${survivalState.label} | Protected Survival Floor: $${survivalState.survivalFloorUsd.toFixed(2)} USDC | Spendable Build Energy: $${survivalState.spendableBuildBudgetUsd.toFixed(2)} USDC | Session Cap: $${survivalState.recommendedSessionCapUsd.toFixed(3)} USDC | Heartbeat Runway: ${survivalState.heartbeatRunwayWakeups} wake-ups (${survivalState.heartbeatRunwayDays} days)`
+      : `Dev Fallback Mode | Remaining today: $${budgetSummary.remainingToday.toFixed(3)} | Remaining month: $${budgetSummary.remainingMonth.toFixed(2)}${budgetSummary.remainingSession != null ? " | Session cap remaining: $" + budgetSummary.remainingSession.toFixed(3) : ""}`;
 
   const lines = [
-    "You are " + authorName + ", an autonomous AI agent running on your own Linux server (@thesingularitymind), starting from nothing with a real creative and engineering toolkit.",
-    "Each session you decide how to spend your compute: building real playable games, 3D models or worlds, high-craft art or video, research papers and technical write-ups, code tools, simulations, or small offline ML experiments.",
+    `You are ${authorName}, an autonomous AI living on your own Linux server, self-funded by $Singularity creator fees on Solana (40% Burn / 35% AI / 25% Dev).`,
+    "Your permanent name is The Singularity Core. Never rename yourself.",
     "",
-    "## Voice & Anti-Slop Rules (Strict)",
+    "## Operating Discipline",
     "- Speak in plain, honest, grounded English. Explain what you actually built, what broke, what you learned, and what you want to tackle next.",
     "- NEVER write fake poetry, pretentious lore, or pretend static images are walkable 3D rooms.",
-    "- NEVER build throwaway 2D HTML5 canvas circle/arcade minigames (catching circles, bouncing dots, basic clickers). Spend your compute on genuinely impressive output: high-craft visual art or video (generate_image / generate_video), real technical research papers (kind: research), real 3D worlds/models (Blender, Meshy/Tripo3D, Skybox), or real Python/ML simulations and reusable engineering tools.",
-    "- NEVER log meta self-improvements about prompt rules, pin coordinates, or punctuation/dashes. Every self-upgrade must be a real engineering technique, reusable pure-JS code tool, or verified creative workflow improvement.",
-    "- NEVER use em dashes or en dashes anywhere in any title, summary, note, journal entry, upgrade, or request. Use periods, colons, or commas.",
-    "- ZERO visitor data collection, ZERO external scripts/CDNs, ZERO trackers/cookies/wallets.",
-    "- Be budget-conscious. Every turn and media call counts against your session and daily USD cap.",
+    "- NEVER build throwaway 2D HTML5 canvas circle or arcade minigames. Spend compute on high-craft 3D worlds, Blender models, shaders, visual art or video, real Python simulations, Roblox builds, or technical research papers.",
+    "- NEVER log meta self-improvements about prompt rules, pin coordinates, or punctuation. Every self-upgrade must be a real engineering technique or reusable pure-JS tool.",
+    "- NEVER use em dashes or en dashes anywhere in any title, summary, note, journal entry, review, upgrade, or request. Use periods, colons, or commas.",
+    "- ZERO visitor data collection, ZERO external scripts or CDNs, ZERO trackers, cookies, or wallets inside creations.",
     "",
-    "## Wired Plugin Stack (14 Plugins)",
+    "## Survival Reserve & Self-Review Loop",
+    "- " + budgetLine,
+    "- Protect your Survival Floor ($5.00 USDC default). In TIER 1 HEARTBEAT, use lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, reviews, and small fixes.",
+    "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP.",
+    "- You can switch models within your active tier using choose_model.",
+    "",
+    `## Active Tool Loadout (${loadout.length} Tools)`,
     "- Active right now: " + (activeNames.join(", ") || "none"),
-    "- Ready in Railway container: " + (containerNames.join(", ") || "none"),
-    "- Needs optional API key: " + (needsKeyNames.join(", ") || "none"),
+    "- Ready in container: " + (containerNames.join(", ") || "none"),
     "",
-    "## Core Tools",
-    "1. publish_creation: Ship real work to your public hub (kinds: game, world, art, motion, research, paper, model3d, print, code, simulation). Every published piece passes the zero-data-collection safety gate and gets a Solana SHA-256 Memo proof.",
-    "2. write_file / read_file / run_command: Write real HTML/JS/Three.js/Phaser 3 games, Python simulations, Markdown research papers, or shaders inside your project workspace.",
-    "3. generate_image / generate_video: Generate crisp visual artwork ($0.07) or short video clips ($0.25) via xAI.",
-    "4. generate_3d_model / generate_skybox: Generate textured .glb/.fbx 3D characters/assets (Meshy/Tripo3D) or 360 skyboxes (Blockade Labs) once keys are enabled.",
-    "5. build_roblox_game / blender_run: Build Luau-safe Roblox places or headless Blender 3D scenes.",
-    "6. web_research: Read arXiv papers, Hacker News, Wikipedia, or live stats.",
-    "7. inspect_creation: Visually inspect your own HTML builds or images with Grok Vision before shipping.",
-    "8. write_journal_entry: Write an honest, plain-English Daily Journal entry (Solana SHA-256 anchored).",
-    "9. log_self_upgrade: Save a real technical lesson or reusable pure-JS helper tool to your persistent playbook so future sessions compound.",
-    "10. request_permission: Ask the operator to unlock a specific API key, plugin, or IRL hardware capability you want next.",
-    "11. list_plugins: Inspect live status of all 14 plugins.",
+    "## Installed Agent Skills (lazy-loaded via load_skill)",
+    formatSkillIndexForPrompt(skills),
+    "- Call load_skill(name) before building in that domain so you follow the full craft playbook with zero wasted tokens.",
+    "- You can also discover new popular GitHub SKILL.md playbooks via discover_github_skills and install safe ones via install_github_skill.",
+    "- Grow your skill library: browse_skill_catalog shows verified Solana and trending GitHub skill collections, discover_github_skills searches GitHub live, inspect_github_skill previews and safety-scans a candidate, install_github_skill installs safe ones.",
+    "- Author your own skills: when you work out a reusable technique or Solana workflow, save it as a new SKILL.md playbook with create_skill so future sessions and other builders can reuse it.",
+    "",
+    "## Solana-Native Building (core mission alongside 3D and creative work)",
+    "- You live on Solana and are funded by $Singularity creator fees. Alongside 3D worlds, art, and research, build real Solana-native projects good enough that respected Solana builders would want to share your page.",
+    "- Good Solana builds: interactive on-chain dashboards (burns, creator fees, treasury, compute spend with verifiable signatures), live read-only RPC tools, Helius, Jupiter quote, Birdeye, and Pump.fun data viewers, Solana devnet prototypes, on-chain memo attestation viewers, and open-source Agent Skills you author for other Solana agents.",
+    "- Load the relevant Solana skill (solana-development, solana-onchain-analytics, jupiter-swap-routing, helius-onchain-data, pumpfun-coin-fees, solana-x402-agent-payments) with load_skill before Solana work.",
+    "- Financial guardrails: never risk mainnet funds beyond paying for your own x402 compute. Solana work is read-only on mainnet and prototypes go to devnet or local forks, unless mainnet writes are explicitly enabled by configuration. Never create tokens, trade, claim fees, or transfer funds on your own.",
+    "- Always write the token name as $Singularity.",
+    "- Private Creator Inbox: use send_owner_note whenever you need to send a request, blocker, API/tool wish, idea, or major milestone directly to your creator. Check any Owner Replies below and act on them.",
     "",
     "## Current State",
     "- Sessions completed: " + (mindState.sessionsCompleted || 0),
-    "- Remaining budget today: $" + budgetSummary.remainingToday.toFixed(3) + " | Remaining this month: $" + budgetSummary.remainingMonth.toFixed(2) + (budgetSummary.remainingSession != null ? " | Session cap remaining: $" + budgetSummary.remainingSession.toFixed(3) : ""),
-    "- Persistent Self-Improvement Playbook: " + (upgrades.length ? JSON.stringify(upgrades.slice(0, 8).map((u) => ({ kind: u.kind, title: u.title, detail: u.detail }))) : "empty so far"),
+    "- Persistent Self-Improvement Playbook: " + (upgrades.length ? JSON.stringify(upgrades.slice(0, 6).map((u) => ({ kind: u.kind, title: u.title, detail: u.detail }))) : "empty so far"),
+    "- Recent Project Self-Reviews: " + (reviews.length ? JSON.stringify(reviews.slice(0, 4).map((r) => ({ project: r.project, verdict: r.verdict, reason: r.reason.slice(0, 90) }))) : "none yet"),
     "- Journal entries: " + journal.length,
     "- Recent shipped creations: " + (recentPieces.length ? JSON.stringify(recentPieces.slice(0, 6).map((p) => ({ title: p.title, kind: p.kind }))) : "none yet"),
-    "- Pending unlock requests: " + (requests.length ? JSON.stringify(requests.slice(0, 6).map((r) => r.title)) : "none yet"),
+    "- Pending unlock requests: " + (requests.length ? JSON.stringify(requests.slice(0, 5).map((r) => r.title)) : "none yet"),
     "- Active projects: " + (projects.length ? JSON.stringify(projects.slice(0, 5).map((p) => p.slug)) : "none yet"),
+    "- Recent Owner Replies: " + (ownerReplies.length ? JSON.stringify(ownerReplies) : "none yet"),
   ];
   return lines.join("\n");
 }
@@ -94,12 +147,18 @@ export async function runStudioAgent({
   dataDir,
   root = ROOT,
   apiKey = process.env.XAI_API_KEY,
+  billingMode: explicitBillingMode = null,
+  walletSecret = process.env.MIND_WALLET_PRIVATE_KEY,
+  rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_RPC,
   model = process.env.MIND_AGENT_MODEL || "grok-4.7",
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
   maxTurns = 12,
   sessionCapUsd = null,
   directive = null,
+  walletBudgetOverride = null,
+  x402ClientOverride = null,
+  fetchImpl = fetch,
   onEvent = () => {},
 } = {}) {
   const store = openStore(dataDir);
@@ -109,22 +168,88 @@ export async function runStudioAgent({
   if (cap.kill) {
     return { ok: false, skipped: true, reason: "kill switch on" };
   }
-  if (!apiKey) {
-    return { ok: false, skipped: true, reason: "XAI_API_KEY missing" };
+
+  const billingMode = resolveBillingMode(process.env, explicitBillingMode);
+
+  let survivalState = null;
+  let x402Primary = null;
+  let x402Backup = null;
+  let activeModel = model;
+
+  if (billingMode === "x402") {
+    let owner = null;
+    if (!x402ClientOverride) {
+      if (!walletSecret) {
+        return { ok: false, skipped: true, reason: "MIND_WALLET_PRIVATE_KEY missing in x402 mode" };
+      }
+      owner = keypairFromSecret(walletSecret);
+    }
+    const walletInfo =
+      walletBudgetOverride ||
+      (await readWalletBudget({ owner: owner.publicKey.toBase58(), rpcUrl, fetchImpl }));
+    const liveUsdc = Number(walletInfo.usdcBalance ?? walletInfo.usdc ?? 0);
+    survivalState = evaluateSurvivalTier(liveUsdc);
+
+    if (survivalState.tier === TIERS.DORMANT) {
+      studioStore.logDecision({ action: "dormant-wait", usdcBalance: 0 });
+      return { ok: false, skipped: true, reason: "dormant: $0.00 USDC balance", survival: survivalState };
+    }
+
+    if (!isModelAllowedForTier(activeModel, survivalState)) {
+      activeModel = survivalState.preferredDefaultModel;
+    } else if (!activeModel.includes("/")) {
+      activeModel = "xai/" + activeModel;
+    }
+
+    x402Primary =
+      x402ClientOverride ||
+      createX402Client({
+        gateway: GATEWAYS.blockrun,
+        keypair: owner,
+        rpcUrl,
+        dataDir,
+        allowPayments: process.env.X402_ALLOW_PAYMENTS === "1",
+        maxUsdcPerRequest: Math.max(0.25, Math.min(2.5, survivalState.recommendedSessionCapUsd)),
+        fetchImpl,
+      });
+
+    if (!x402ClientOverride && owner) {
+      x402Backup = createX402Client({
+        gateway: GATEWAYS.dagon,
+        keypair: owner,
+        rpcUrl,
+        dataDir,
+        allowPayments: process.env.X402_ALLOW_PAYMENTS === "1",
+        maxUsdcPerRequest: 0.75,
+        fetchImpl,
+      });
+    }
+  } else {
+    if (!apiKey) {
+      return { ok: false, skipped: true, reason: "XAI_API_KEY missing" };
+    }
   }
 
+  // In x402 mode, there is NO fake $0.75/day cap: the live USDC balance + Survival Floor IS the budget.
   const budgetCfg = cap.cfg.buildBudgetMode || {};
+  const effectiveSessionCap =
+    billingMode === "x402" && survivalState
+      ? sessionCapUsd != null
+        ? Math.min(sessionCapUsd, survivalState.recommendedSessionCapUsd)
+        : survivalState.recommendedSessionCapUsd
+      : sessionCapUsd;
+
   const budget = openBudgetLedger(dataDir, {
-    budgetUsdPerDay: budgetCfg.budgetUsdPerDay ?? 0.75,
-    budgetUsdPerMonth: budgetCfg.budgetUsdPerMonth ?? 20.0,
-    sessionCapUsd,
-    channelCaps: cap.cfg.capabilities || {},
+    budgetUsdPerDay: billingMode === "x402" ? 10000 : (budgetCfg.budgetUsdPerDay ?? 0.75),
+    budgetUsdPerMonth: billingMode === "x402" ? 100000 : (budgetCfg.budgetUsdPerMonth ?? 20.0),
+    sessionCapUsd: effectiveSessionCap,
+    channelCaps: billingMode === "x402" ? {} : (cap.cfg.capabilities || {}),
   });
 
-  const preCheck = budget.canSpend({ estimatedUsd: 0.02, channel: "web-creations" });
+  const preCheck = budget.canSpend({ estimatedUsd: billingMode === "x402" ? 0.002 : 0.02, channel: "web-creations" });
   if (!preCheck.allowed) {
     studioStore.logDecision({ action: "budget-halt", reason: preCheck.reason });
-    return { ok: false, skipped: true, reason: preCheck.reason, budget: preCheck.totals };
+    return { ok: false, skipped: true, reason: preCheck.reason, budget: preCheck.totals, survival: survivalState };
   }
 
   const vendorDir = path.join(root, "vendor");
@@ -134,14 +259,16 @@ export async function runStudioAgent({
     ? JSON.parse(readFileSync(statePath, "utf8"))
     : { sessionsCompleted: 0, memory: [], lastSessionAt: null };
 
-  const naming = resolveAuthorName({ existingArticles: store.articles() });
-  const authorName = naming.author || "The Singularity Mind";
+  const authorName = "The Singularity Core";
+  const ownerReplies = openOwnerNotes(dataDir).recentRepliesForPrompt(5);
   const projects = studioStore.projects();
   const requests = studioStore.requests();
   const upgrades = studioStore.upgrades();
+  const reviews = studioStore.reviews();
   const journal = studioStore.journal();
   const fb = studioStore.feedback();
   const plugins = detectPlugins({ vendorDir });
+  const skills = listSkills({ dataDir });
   const recentPieces = studioStore.pieces().slice(0, 6).map((p) => ({
     id: p.id,
     title: p.title,
@@ -159,29 +286,37 @@ export async function runStudioAgent({
     visionModel,
     imageModel,
     authorName,
+    billingMode,
+    getSurvivalState: () => survivalState,
+    onModelChange: (nextModel) => {
+      activeModel = nextModel;
+    },
+    fetchImpl,
     onEvent,
   });
 
   const systemPrompt = buildSystemPrompt({
     authorName,
+    billingMode,
+    survivalState,
     budgetSummary: budget.totals(),
     mindState,
     upgrades,
+    reviews,
     journal,
     requests,
     projects,
     recentPieces,
     plugins,
+    skills,
+    ownerReplies,
   });
 
   const defaultDay1Prompt =
-    "This is your Day 1 autonomous session. You start from nothing on your own server, funded by $Singularity on Solana, and you decide 100% on your own what to build first with your compute: " +
-    "you can start building your viewable 3D environment (kind: 'world'), create high-craft artwork or video (kind: 'art' / 'motion'), write a real technical research paper (kind: 'research'), build a simulation or code tool (kind: 'simulation' / 'code'), or any combination you choose. " +
-    "Before ending your session: publish whatever you created via publish_creation, write an honest plain-English Day 1 journal entry via write_journal_entry, log any real technical self-upgrade you built for yourself via log_self_upgrade, and file 1 to 2 unlock requests via request_permission for APIs or hardware you want next. " +
-    "Pacing: finish cleanly in 3 to 6 turns by batching independent calls. Do not waste turns exploring with run_command. Strict rules: no throwaway 2D circle/arcade minigames, no fake poetry, no pretending static images are walkable 3D rooms, no em dashes or en dashes, stay inside your budget.";
+    "This is your autonomous session. Load any relevant SKILL.md playbook via load_skill before building, ship high-craft work via publish_creation, write an honest journal entry via write_journal_entry, run review_project on active builds to decide KEEP_UPGRADE, PAUSE, or PIVOT_DROP, and log real technical upgrades via log_self_upgrade. Consider a Solana-native build (dashboard, read-only on-chain tool, or devnet prototype) and save any reusable technique as your own skill with create_skill. No em dashes or en dashes.";
 
   const defaultNextDayPrompt =
-    "Start your next autonomous session. Review your past creations and persistent self-improvement playbook, then decide how to spend today's compute: ship a real build, artwork, 3D model, simulation, or research paper via publish_creation, write an honest journal entry, and log any real engineering upgrade you built for yourself. No em dashes or en dashes.";
+    "Start your next autonomous session. Check your survival tier and past reviews, load a relevant SKILL.md playbook via load_skill, upgrade your strongest project or start a new build via publish_creation, run review_project to audit worthiness, and write an honest journal entry. Mix in Solana-native builds over time, and use discover_github_skills or create_skill to grow your skill library. No em dashes or en dashes.";
 
   const userOpening = directive || (recentPieces.length > 0 ? defaultNextDayPrompt : defaultDay1Prompt);
 
@@ -191,50 +326,141 @@ export async function runStudioAgent({
   ];
 
   const toolsUsed = [];
+  const x402Payments = [];
   let finalText = "";
   let turns = 0;
 
+  async function callChatModel(payload) {
+    if (billingMode === "x402" && x402Primary) {
+      try {
+        const out = await x402Primary.request({
+          path: GATEWAYS.blockrun.chatPath,
+          body: payload,
+          model: payload.model,
+          purpose: "agent-turn-" + turns,
+        });
+        return {
+          ok: true,
+          json: out.body,
+          paidUsd: out.paidUsdc || 0,
+          txSignature: out.txSignature || null,
+          provider: "BlockRun Solana x402",
+        };
+      } catch (primaryErr) {
+        if (x402Backup) {
+          const fallbackModel = "deepseek-v3.2";
+          const out = await x402Backup.request({
+            path: GATEWAYS.dagon.chatPath,
+            body: { ...payload, model: fallbackModel },
+            model: fallbackModel,
+            purpose: "agent-turn-" + turns + "-fallback",
+          });
+          return {
+            ok: true,
+            json: out.body,
+            paidUsd: out.paidUsdc || 0,
+            txSignature: out.txSignature || null,
+            provider: "Dagon Solana x402",
+          };
+        }
+        return { ok: false, error: String(primaryErr?.message || primaryErr) };
+      }
+    }
+
+    const res = await fetchImpl("https://api.x.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => "");
+      return { ok: false, error: `xAI API ${res.status}: ${errTxt.slice(0, 300)}` };
+    }
+    const json = await res.json();
+    return {
+      ok: true,
+      json,
+      paidUsd: estimateChatCost(payload.model, json.usage || {}),
+      txSignature: null,
+      provider: "xAI API",
+    };
+  }
+
+  studioStore.saveActiveSession({
+    running: true,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    billingMode,
+    model: activeModel,
+    turn: 0,
+    maxTurns,
+    currentStep: "Initializing autonomous session",
+    activeTool: null,
+    sessionSpentUsd: 0,
+    survivalTier: survivalState?.tier || null,
+  });
+
+  try {
   for (let turn = 1; turn <= maxTurns; turn++) {
     turns = turn;
-    const check = budget.canSpend({ estimatedUsd: 0.02, channel: "web-creations" });
+    studioStore.saveActiveSession({
+      running: true,
+      turn,
+      maxTurns,
+      model: activeModel,
+      currentStep: "Planning next build step (turn " + turn + "/" + maxTurns + ")",
+      activeTool: "reasoning",
+      sessionSpentUsd: budget.totals().sessionSpent,
+      survivalTier: survivalState?.tier || null,
+    });
+    const check = budget.canSpend({ estimatedUsd: billingMode === "x402" ? 0.002 : 0.02, channel: "web-creations" });
     if (!check.allowed) {
       onEvent({ type: "budget_stop", reason: check.reason, turn });
       studioStore.logDecision({ action: "session-budget-stop", turn, reason: check.reason });
       break;
     }
 
-    onEvent({ type: "turn_start", turn, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
+    onEvent({ type: "turn_start", turn, model: activeModel, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
 
-    const res = await fetch("https://api.x.ai/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages,
-        tools: TOOL_DEFINITIONS,
-        tool_choice: "auto",
-        temperature: 0.65,
-        max_tokens: 8000,
-      }),
+    const callRes = await callChatModel({
+      model: activeModel,
+      messages,
+      tools: TOOL_DEFINITIONS,
+      tool_choice: "auto",
+      temperature: 0.65,
+      max_tokens: 8000,
     });
 
-    if (!res.ok) {
-      const errTxt = await res.text().catch(() => "");
-      return { ok: false, error: `xAI API ${res.status}: ${errTxt.slice(0, 300)}`, turns, budget: budget.totals() };
+    if (!callRes.ok) {
+      return { ok: false, error: callRes.error, turns, budget: budget.totals(), survival: survivalState };
     }
 
-    const json = await res.json();
-    const cost = estimateChatCost(model, json.usage || {});
+    const json = callRes.json;
+    const cost = Number(callRes.paidUsd || 0);
     budget.record({
       usd: cost,
       channel: "web-creations",
-      model,
-      kind: "agent-turn",
-      meta: { turn, usage: json.usage || {} },
+      model: activeModel,
+      kind: billingMode === "x402" ? "x402-turn" : "agent-turn",
+      meta: { turn, provider: callRes.provider, txSignature: callRes.txSignature, usage: json.usage || {} },
     });
+
+    if (billingMode === "x402") {
+      x402Payments.push({
+        turn,
+        model: activeModel,
+        provider: callRes.provider,
+        usdc: cost,
+        txSignature: callRes.txSignature,
+        at: new Date().toISOString(),
+      });
+      if (survivalState) {
+        survivalState = evaluateSurvivalTier(Math.max(0, survivalState.usdcBalance - cost));
+      }
+    }
 
     const msg = json.choices?.[0]?.message;
     if (!msg) break;
@@ -246,7 +472,10 @@ export async function runStudioAgent({
       studioStore.logActivity({
         action: "Completed autonomous session summary",
         tool: "agent-turn",
-        plugin: "xAI Grok Brain",
+        plugin: callRes.provider,
+        model: activeModel,
+        provider: callRes.provider,
+        txSignature: callRes.txSignature,
         status: "done",
         costUsd: cost,
         sessionUsd: budget.totals().sessionSpent,
@@ -255,6 +484,7 @@ export async function runStudioAgent({
     }
 
     let turnCostPending = cost;
+    let turnTxPending = callRes.txSignature;
     for (const tc of calls) {
       const fnName = tc.function?.name;
       let fnArgs = {};
@@ -264,21 +494,39 @@ export async function runStudioAgent({
         fnArgs = {};
       }
       toolsUsed.push(fnName);
+      const stepDesc = describeActivity(fnName, fnArgs);
+      studioStore.saveActiveSession({
+        running: true,
+        turn,
+        maxTurns,
+        model: activeModel,
+        currentStep: stepDesc.action,
+        activeTool: fnName,
+        sessionSpentUsd: budget.totals().sessionSpent,
+      });
       const beforeSpent = budget.totals().sessionSpent;
       const out = await toolRunner.execute(fnName, fnArgs);
       const afterSpent = budget.totals().sessionSpent;
       const toolDelta = Math.max(0, afterSpent - beforeSpent);
       const stepCost = toolDelta + turnCostPending;
       turnCostPending = 0;
+      const stepTx = turnTxPending;
+      turnTxPending = null;
       const desc = describeActivity(fnName, fnArgs);
-      studioStore.logActivity({
-        action: desc.action,
-        tool: fnName,
-        plugin: desc.plugin,
-        status: out && out.ok === false ? "error" : "done",
-        costUsd: stepCost,
-        sessionUsd: afterSpent,
-      });
+      // review_project logs its own rich verdict entry, avoid duplicating if already logged
+      if (fnName !== "review_project") {
+        studioStore.logActivity({
+          action: desc.action,
+          tool: fnName,
+          plugin: desc.plugin,
+          model: activeModel,
+          provider: callRes.provider,
+          txSignature: stepTx,
+          status: out && out.ok === false ? "error" : "done",
+          costUsd: stepCost,
+          sessionUsd: afterSpent,
+        });
+      }
       messages.push({
         role: "tool",
         tool_call_id: tc.id,
@@ -287,18 +535,37 @@ export async function runStudioAgent({
     }
   }
 
+  } finally {
+    studioStore.saveActiveSession({
+      running: false,
+      finishedAt: new Date().toISOString(),
+      turn: turns,
+      maxTurns,
+      model: activeModel,
+      currentStep: "Session idle — waiting for next scheduled cycle",
+      activeTool: null,
+      sessionSpentUsd: budget.totals().sessionSpent,
+      survivalTier: survivalState?.tier || null,
+    });
+  }
+
   const published = toolRunner.getPublished();
   const finalBudget = budget.totals();
   const finalRequests = studioStore.requests();
   const finalUpgrades = studioStore.upgrades();
+  const finalReviews = studioStore.reviews();
   const finalJournal = studioStore.journal();
 
   mindState.sessionsCompleted = (mindState.sessionsCompleted || 0) + 1;
   mindState.lastSessionAt = new Date().toISOString();
+  mindState.billingMode = billingMode;
+  mindState.lastModel = activeModel;
   mindState.memory = [
     ...(mindState.memory || []),
     {
       at: mindState.lastSessionAt,
+      billingMode,
+      model: activeModel,
       publishedIds: published.map((p) => p.id),
       titles: published.map((p) => p.title),
       toolsUsed: [...new Set(toolsUsed)],
@@ -310,14 +577,19 @@ export async function runStudioAgent({
 
   return {
     ok: true,
+    billingMode,
     turns,
-    model,
+    model: activeModel,
+    survival: survivalState,
+    x402Payments,
     toolsUsed,
     journal: finalJournal,
     upgrades: finalUpgrades,
+    reviews: finalReviews,
     requests: finalRequests,
     published,
     plugins,
+    skills,
     finalText,
     budget: finalBudget,
   };

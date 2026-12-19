@@ -1,4 +1,4 @@
-// Real creative & research tools exposed to the autonomous Singularity Mind Grok agent.
+// Real creative & research tools exposed to The Singularity Core autonomous agent.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -10,6 +10,10 @@ import { scaffoldRojoProject, scanRojoProjectSafety, buildRobloxPlace } from "./
 import { bundleCreationHtml } from "./vendor-bundle.js";
 import { estimateChatCost, estimateImageCost, estimateVideoCost } from "./budget.js";
 import { anchorCreationProof } from "./anchor.js";
+import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js";
+import { modelCatalog, selectModel } from "./model-router.js";
+import { openOwnerNotes } from "./owner-notes.js";
+import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 
 const BLOCKED_CMD_PATTERNS = [
   /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
@@ -539,8 +543,161 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "list_plugins",
-      description: "Inspect all 14 wired creative and engineering plugins and their live runtime status (active, container-ready, or needs-key).",
+      description: "Inspect wired creative and engineering plugins and their live runtime status.",
       parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "review_project",
+      description: "Evaluate an active project on 3 criteria (craft trajectory, USDC worthiness, and keep/pause/pivot decision). Saves structured verdict to reviews.json and logs to the Live Work Feed.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug or name being reviewed." },
+          verdict: { type: "string", enum: ["KEEP_UPGRADE", "PAUSE", "PIVOT_DROP"], description: "Keep and upgrade, pause, or pivot/drop." },
+          reason: { type: "string", description: "Plain-English evaluation covering visual/technical quality and whether it is worth the USDC." },
+          qualityScore: { type: "number", description: "Self-assessed craft score from 1 to 10." },
+          usdcSpentSoFar: { type: "number", description: "Approximate USDC spent on this project so far." },
+          nextAction: { type: "string", description: "Concrete next upgrade or pivot step." },
+        },
+        required: ["project", "verdict", "reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "choose_model",
+      description: "Inspect your live Solana USDC survival tier and choose an AI model for subsequent turns (e.g. xai/grok-4.7, anthropic/claude-sonnet-5.5, qwen/qwen3.7-flash) within your active tier.",
+      parameters: {
+        type: "object",
+        properties: {
+          model: { type: "string", description: "Optional explicit model id to switch to (omit to inspect catalog and tier)." },
+          task: { type: "string", description: "Optional task type (coding, reasoning, vision, fast, writing) for automatic recommendation." },
+          reason: { type: "string", description: "Why you are switching models." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_skills",
+      description: "List all installed curated and learned SKILL.md playbooks.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "load_skill",
+      description: "Lazy-load the full markdown playbook for an installed skill by name (zero token bloat until needed).",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Exact skill name from your skill index." },
+        },
+        required: ["name"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "discover_github_skills",
+      description: "Search GitHub for popular SKILL.md agent skill repositories in a domain you want to learn.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Topic or tool to search skills for (e.g. threejs, shaders, blender)." },
+          limit: { type: "number", description: "Max results (default 6)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browse_skill_catalog",
+      description: "Browse the curated catalog of verified trending Agent Skills collections and Solana skill hubs (SendAI, Pump.fun, Solana Foundation, Anthropic, Vercel, Remotion, solana.ai, LEAN Skill Hub) and list the SKILL.md files inside a GitHub repo.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Optional keyword filter (e.g. solana, design, video)." },
+          category: { type: "string", description: "Optional category: solana, 3d-media, design-web, research, autonomy." },
+          repo: { type: "string", description: "Optional owner/repo to list its SKILL.md files." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "inspect_github_skill",
+      description: "Fetch and preview a candidate SKILL.md from GitHub and run the mandatory safety scan WITHOUT installing it.",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository in owner/repo format." },
+          filePath: { type: "string", description: "Path to the SKILL.md inside the repo (default SKILL.md)." },
+          branch: { type: "string", description: "Branch name (default HEAD)." },
+        },
+        required: ["repo"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "create_skill",
+      description: "Author a brand-new reusable SKILL.md playbook of your own (for example a Solana workflow you figured out), safety-scan it, and save it to your persistent skill library tagged origin self-authored. Saving again with the same name updates it.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Short kebab-case skill name, e.g. solana-memo-attestor." },
+          description: { type: "string", description: "One line: what the skill does and when to use it." },
+          body: { type: "string", description: "Markdown playbook body: principles, steps, checks, pitfalls." },
+          category: { type: "string", enum: ["solana", "3d-media", "design-web", "research", "autonomy"], description: "Skill category." },
+          tags: { type: "array", items: { type: "string" }, description: "Optional tags." },
+        },
+        required: ["name", "description", "body"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "install_github_skill",
+      description: "Download a SKILL.md from GitHub, run it through the mandatory safety gate, and install it to persistent /data/skills/ if safe.",
+      parameters: {
+        type: "object",
+        properties: {
+          repo: { type: "string", description: "GitHub repository in owner/repo format." },
+          filePath: { type: "string", description: "Path to SKILL.md inside the repo (default SKILL.md)." },
+          branch: { type: "string", description: "Branch name (default main)." },
+        },
+        required: ["repo"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "send_owner_note",
+      description: "Send a private note, request, alert, or milestone update directly to your creator's private inbox. Use this when you have a concrete request (API key, tool unlock, integration), hit a blocker, want feedback on an idea, or ship a major milestone.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short clear subject line (max 140 chars)." },
+          category: { type: "string", enum: ["request", "note", "alert", "milestone"], description: "Type of message." },
+          priority: { type: "string", enum: ["low", "normal", "high"], description: "Urgency level." },
+          body: { type: "string", description: "Plain, direct message to your creator with concrete context." },
+        },
+        required: ["title", "body"],
+      },
     },
   },
 ];
@@ -553,7 +710,11 @@ export function createAgentToolRunner({
   apiKey,
   visionModel = "grok-4.7",
   imageModel = "grok-imagine-image-2.0",
-  authorName = "The Singularity Mind",
+  authorName = "The Singularity Core",
+  billingMode = "xai",
+  getSurvivalState = () => null,
+  onModelChange = null,
+  fetchImpl = fetch,
   onEvent = () => {},
 }) {
   const projectsRoot = path.join(dataDir, "studio", "projects");
@@ -1428,6 +1589,155 @@ export function createAgentToolRunner({
           error: built.ok ? null : built.error,
           scaffoldDir: scaffold.projectDir || targetDir,
         };
+      }
+
+      if (name === "review_project") {
+        const verdict = ["KEEP_UPGRADE", "PAUSE", "PIVOT_DROP"].includes(args.verdict) ? args.verdict : "KEEP_UPGRADE";
+        const qReport = checkQuality(
+          { title: String(args.project || "project"), summary: String(args.reason || ""), note: String(args.nextAction || "") },
+          { context: "creation" }
+        );
+        if (!qReport.pass) {
+          return { ok: false, reasons: qReport.reasons };
+        }
+        const usage = studioStore.usageSummary();
+        const rev = studioStore.addReview({
+          project: args.project,
+          verdict,
+          reason: args.reason,
+          qualityScore: args.qualityScore ?? null,
+          usdcSpentSoFar: args.usdcSpentSoFar ?? (usage ? usage.totalUsd : 0),
+          nextAction: args.nextAction || null,
+        });
+        studioStore.logActivity({
+          action: `Self-review [${verdict}] on ${rev.project}: ${rev.reason.slice(0, 72)}`,
+          tool: "review_project",
+          plugin: "Self-Review QA",
+          status: "done",
+          verdict,
+        });
+        studioStore.logDecision({
+          action: "review-project",
+          id: rev.id,
+          project: rev.project,
+          verdict: rev.verdict,
+          usdcSpentSoFar: rev.usdcSpentSoFar,
+        });
+        return { ok: true, review: rev };
+      }
+
+      if (name === "choose_model") {
+        const survival = getSurvivalState() || evaluateSurvivalTier(0);
+        const catalog = modelCatalog({
+          usdcBalance: survival.usdcBalance,
+          mode: billingMode === "x402" ? "x402" : "hybrid",
+          xaiAvailable: Boolean(apiKey),
+        });
+        if (!args.model && !args.task) {
+          return {
+            ok: true,
+            survival,
+            allowedModels: survival.allowedModels,
+            catalogCount: catalog.models.length,
+            recommended: survival.preferredDefaultModel,
+          };
+        }
+        let chosen = args.model ? String(args.model).trim() : null;
+        if (!chosen && args.task) {
+          const picked = selectModel({
+            task: args.task,
+            usdcBalance: survival.usdcBalance,
+            mode: billingMode === "x402" ? "x402" : "hybrid",
+            xaiAvailable: Boolean(apiKey),
+          });
+          chosen = picked?.model?.id || survival.preferredDefaultModel;
+        }
+        if (billingMode === "x402" && !isModelAllowedForTier(chosen, survival)) {
+          return {
+            ok: false,
+            error: `Model ${chosen} is locked in ${survival.label} (balance ${survival.usdcBalance.toFixed(2)} USDC, Survival Floor ${survival.survivalFloorUsd.toFixed(2)} USDC).`,
+            allowedModels: survival.allowedModels,
+            survival,
+          };
+        }
+        if (typeof onModelChange === "function") {
+          onModelChange(chosen, args.reason || "agent choice");
+        }
+        return { ok: true, selectedModel: chosen, tier: survival.label, reason: args.reason || "agent choice" };
+      }
+
+      if (name === "list_skills") {
+        const skills = listSkills({ dataDir });
+        return { ok: true, total: skills.length, skills };
+      }
+
+      if (name === "load_skill") {
+        return loadSkill(args.name, { dataDir });
+      }
+
+      if (name === "discover_github_skills") {
+        return await discoverGithubSkills(args.query, { fetchImpl, limit: args.limit || 6 });
+      }
+
+      if (name === "browse_skill_catalog") {
+        const cat = browseSkillCatalog({ query: args.query || "", category: args.category || "" });
+        if (args.repo) cat.repoSkills = await listRepoSkillFiles(args.repo, { fetchImpl });
+        return cat;
+      }
+
+      if (name === "inspect_github_skill") {
+        return await inspectGithubSkill({ repo: args.repo, filePath: args.filePath || "SKILL.md", branch: args.branch || "HEAD", fetchImpl });
+      }
+
+      if (name === "create_skill") {
+        const res = createSkill({ name: args.name, description: args.description, body: args.body, category: args.category || "", tags: args.tags || [], dataDir });
+        if (res.ok) {
+          studioStore.logActivity({
+            action: `${res.updated ? "Updated" : "Authored"} its own Agent Skill ${res.name}`,
+            tool: "create_skill",
+            plugin: "Skill Library",
+            status: "done",
+          });
+        }
+        return res;
+      }
+
+      if (name === "install_github_skill") {
+        const res = await installGithubSkill({
+          repo: args.repo,
+          filePath: args.filePath || "SKILL.md",
+          branch: args.branch || "main",
+          dataDir,
+          fetchImpl,
+        });
+        if (res.ok) {
+          studioStore.logActivity({
+            action: `Installed Agent Skill ${res.name} from ${args.repo}`,
+            tool: "install_github_skill",
+            plugin: "Skill Library",
+            status: "done",
+          });
+        }
+        return res;
+      }
+
+                  if (name === "send_owner_note") {
+        const inbox = openOwnerNotes(dataDir);
+        const res = inbox.add({
+          title: args.title,
+          category: args.category || "note",
+          priority: args.priority || "normal",
+          body: args.body,
+        });
+        if (res.ok) {
+          studioStore.logActivity({
+            action: "Sent private note to creator (" + res.note.category + ")",
+            tool: "send_owner_note",
+            plugin: "Owner Inbox",
+            status: "done",
+          });
+        }
+        return res;
       }
 
       return { ok: false, error: `Unknown tool: ${name}` };
