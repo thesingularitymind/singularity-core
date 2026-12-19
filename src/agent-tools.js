@@ -14,6 +14,7 @@ import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js
 import { modelCatalog, selectModel } from "./model-router.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { getCoinRunway } from "./coin-runway.js";
+import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL } from "./wake-pacing.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 
 const BLOCKED_CMD_PATTERNS = [
@@ -708,6 +709,21 @@ export const TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "set_next_wake",
+      description: "Choose how long to rest before your next session starts, at your own discretion. Above $10 USDC you may pick 3 to 360 minutes (default is a short 5 to 20 minute breather). Between $5 and $10 USDC (light breathing) your choice is kept between 30 and 360 minutes. At or below $5 USDC the scheduler keeps a 3 hour standby check regardless. Call it near the end of a session.",
+      parameters: {
+        type: "object",
+        properties: {
+          minutes: { type: "number", description: "Minutes to rest before the next session." },
+          reason: { type: "string", description: "Short reason for this pacing choice." },
+        },
+        required: ["minutes"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "send_owner_note",
       description: "Send a private note, request, alert, or milestone update directly to your creator's private inbox. Use this when you have a concrete request (API key, tool unlock, integration), hit a blocker, want feedback on an idea, or ship a major milestone.",
       parameters: {
@@ -723,6 +739,8 @@ export const TOOL_DEFINITIONS = [
     },
   },
 ];
+
+const LIGHT_BLOCKED_TOOLS = new Set(["generate_image", "generate_video", "generate_3d_model", "generate_skybox", "build_roblox_game", "blender_run"]);
 
 export function createAgentToolRunner({
   dataDir,
@@ -791,6 +809,14 @@ export function createAgentToolRunner({
   async function execute(name, args = {}) {
     onEvent({ type: "tool_start", name, args: Object.keys(args || {}) });
     try {
+      // Light breathing / survival: at or below $10 USDC only small low-cost work is allowed.
+      if (LIGHT_BLOCKED_TOOLS.has(name) && billingMode === "x402") {
+        const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
+        const bal = Number(st?.usdcBalance ?? NaN);
+        if (Number.isFinite(bal) && pacingModeForBalance(bal) !== PACING.ACTIVE) {
+          return { ok: false, error: "Light breathing mode: balance is $" + bal.toFixed(2) + " USDC (at or below $10), so " + name + " is paused to protect your runway. Stick to small low-cost work: reading, looking around, research, short journal notes, and checking fees and volume. Heavy building unlocks again above $10 USDC." };
+        }
+      }
       if (name === "list_workspace") {
         const dir = safeProjectPath(projectsRoot, args.subpath || "");
         if (!existsSync(dir)) return { ok: true, files: [] };
@@ -1718,6 +1744,9 @@ export function createAgentToolRunner({
           });
           chosen = picked?.model?.id || survival.preferredDefaultModel;
         }
+        if (billingMode === "x402" && chosen && pacingModeForBalance(Number(survival.usdcBalance ?? 0)) !== PACING.ACTIVE && chosen !== HAIKU_MODEL) {
+          return { ok: false, error: "Light breathing mode: balance is $" + Number(survival.usdcBalance ?? 0).toFixed(2) + " USDC (at or below $10), so only " + HAIKU_MODEL + " is available until more fees arrive.", allowedModels: [HAIKU_MODEL] };
+        }
         if (billingMode === "x402" && !isModelAllowedForTier(chosen, survival)) {
           return {
             ok: false,
@@ -1823,7 +1852,35 @@ export function createAgentToolRunner({
         const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
         const bal = Number(st?.usdcBalance ?? 0);
         const runway = await getCoinRunway({ usdcBalance: bal, forceRefresh: Boolean(args.forceRefresh), fetchImpl });
-        return { ok: true, ...runway };
+        const req = readNextWakeRequest(dataDir);
+        const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: runway.volumeRegime, requestedMinutes: req ? req.minutes : null });
+        return {
+          ok: true,
+          ...runway,
+          selfPacing: {
+            pacingMode: plan.pacingMode,
+            defaultNextWakeMinutes: plan.nextWakeMinutes,
+            pendingNextWakeRequest: req,
+            rules: "Above $10 USDC: full discretion to keep building continuously on short breathers (about 5 to 20 min by default), and you may choose your own breather with set_next_wake (3 to 360 min). Between $5 and $10 USDC: light breathing mode, tiny low-cost checks, notes, and exploration only on Claude Haiku 5.5, no heavy builds or flagship models, breathers of about 45 to 90 min until more fees arrive. At or below $5 USDC: survival standby, checking about every 3 hours until fees arrive.",
+          },
+        };
+      }
+
+      if (name === "set_next_wake") {
+        const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
+        const bal = Number(st?.usdcBalance ?? 0);
+        const saved = saveNextWakeRequest(dataDir, { minutes: args.minutes, reason: args.reason });
+        if (!saved.ok) return saved;
+        let regime = "QUIET";
+        try { regime = (await getCoinRunway({ usdcBalance: bal, fetchImpl })).volumeRegime || "QUIET"; } catch {}
+        const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: regime, requestedMinutes: Number(args.minutes) });
+        studioStore.logActivity({
+          action: "Set its own next wake in " + plan.nextWakeMinutes + " min (" + plan.pacingMode + ")",
+          tool: "set_next_wake",
+          plugin: "Self Pacing",
+          status: "done",
+        });
+        return { ok: true, requestedMinutes: Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, pacingMode: plan.pacingMode, balanceUsd: bal, note: plan.wakeReason };
       }
 
       if (name === "send_owner_note") {

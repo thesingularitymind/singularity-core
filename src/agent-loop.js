@@ -13,6 +13,7 @@ import { detectPlugins } from "./plugins/registry.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
+import { pacingModeForBalance, PACING, HAIKU_MODEL } from "./wake-pacing.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import { compactMessagesForTurn } from "./context-compact.js";
 import { FAST_DEFAULT_MODEL, FAST_DEFAULT_LABEL, isHeavyModel, HEAVY_BURST_TURNS } from "./model-router.js";
@@ -65,6 +66,7 @@ function describeActivity(fnName, fnArgs = {}) {
     case "browse_skill_catalog": return { action: "Browsed skill catalog" + (fnArgs.query ? ": " + clip(fnArgs.query, 36) : ""), plugin: "Skill Library" };
     case "inspect_github_skill": return { action: "Inspected GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
     case "create_skill": return { action: "Authored its own skill: " + clip(fnArgs.name, 40), plugin: "Skill Library" };
+    case "set_next_wake": return { action: "Set its own next wake in " + clip(fnArgs.minutes, 8) + " min", plugin: "Self Pacing" };
     case "check_coin_runway": return { action: "Checked $Singularity volume and runway", plugin: "Coin Runway" };
     case "send_owner_note": return { action: "Sent private note to creator", plugin: "Owner Inbox" };
     case "install_github_skill": return { action: "Installed GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
@@ -139,6 +141,9 @@ function buildSystemPrompt({
       `- Pacing Target: ${runway.pacingGuidance}`,
       "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
       "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees.",
+      "- Self-paced schedule: there is no fixed 6 hour sleep. You work at your own discretion and the scheduler wakes you again after a short breather based on your balance and coin volume. Above $10 USDC you have full discretion to keep building continuously on short breathers (about 5 to 20 minutes by default), watching your balance and $Singularity volume and fees. You can choose your own breather with set_next_wake(minutes, reason), anywhere from 3 to 360 minutes while above $10.",
+      "- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in.",
+      "- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive.",
       "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
@@ -243,7 +248,10 @@ export async function runStudioAgent({
       return { ok: false, skipped: true, reason: "dormant: $0.00 USDC balance", survival: survivalState };
     }
 
-    if (!isModelAllowedForTier(activeModel, survivalState)) {
+    if (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE) {
+      // Light breathing ($5 to $10) and survival standby (at or below $5): Haiku only.
+      activeModel = HAIKU_MODEL;
+    } else if (!isModelAllowedForTier(activeModel, survivalState)) {
       activeModel = survivalState.preferredDefaultModel;
     } else if (!activeModel.includes("/")) {
       activeModel = "xai/" + activeModel;
@@ -534,6 +542,12 @@ export async function runStudioAgent({
 
     onEvent({ type: "turn_start", turn, model: activeModel, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
 
+    // Light breathing: if the live balance slid to $10 or below mid-session, drop to Haiku.
+    if (billingMode === "x402" && survivalState && pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE && activeModel !== HAIKU_MODEL) {
+      studioStore.logDecision({ action: "light-breathing-haiku", turn, from: activeModel, to: HAIKU_MODEL });
+      activeModel = HAIKU_MODEL;
+      heavyBurstLeft = null;
+    }
     // Auto step-down: a flagship picked with choose_model lasts a bounded burst, then routine
     // steps return to the fast default so the flagship price is not paid for file reads.
     if (heavyBurstLeft != null && billingMode === "x402") {

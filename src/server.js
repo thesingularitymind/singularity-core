@@ -17,6 +17,7 @@ import { evaluateSurvivalTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
 import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
 import { readOnchainAnchors, readChainHead, isSolanaAnchorLiveEnabled } from "./anchor.js";
+import { computeNextWakeDelay, readNextWakeRequest, clearNextWakeRequest, pacingModeForBalance } from "./wake-pacing.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -74,7 +75,95 @@ const schedule = {
   lastResult: null,
   nextRunAt: null,
   runs: 0,
+  pacingMode: null,
+  nextWakeMinutes: null,
+  wakeReason: null,
+  balanceUsd: null,
+  volumeRegime: null,
 };
+function pacingRank(mode) { return mode === "ACTIVE" ? 2 : mode === "LIGHT_BREATHING" ? 1 : 0; }
+let wakeTimer = null;
+let wakeOwnerKey = null;
+
+async function liveBalanceUsd() {
+  if (!wakeOwnerKey) {
+    try { wakeOwnerKey = keypairFromSecret(process.env.MIND_WALLET_PRIVATE_KEY).publicKey.toBase58(); } catch {}
+  }
+  if (wakeOwnerKey) {
+    try {
+      const b = await readWalletBudget({ owner: wakeOwnerKey, rpcUrl: process.env.SOLANA_RPC_URL || undefined });
+      return Number(b.usdc || 0);
+    } catch {}
+  }
+  return Number(schedule.balanceUsd ?? process.env.MIND_DEMO_USDC_BALANCE ?? 0);
+}
+
+// Recompute the next wake from live USDC balance, coin volume, and any set_next_wake request.
+async function planNextWake({ consumeRequest = false } = {}) {
+  const bal = await liveBalanceUsd();
+  let regime = schedule.volumeRegime || "QUIET";
+  try { regime = (await getCoinRunway({ usdcBalance: bal })).volumeRegime || regime; } catch {}
+  const req = readNextWakeRequest(DATA_DIR);
+  const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: regime, requestedMinutes: req ? req.minutes : null });
+  if (consumeRequest && req) clearNextWakeRequest(DATA_DIR);
+  schedule.pacingMode = plan.pacingMode;
+  schedule.nextWakeMinutes = plan.nextWakeMinutes;
+  schedule.wakeReason = plan.wakeReason + (plan.honoredRequest && req && req.reason ? " (" + req.reason + ")" : "");
+  schedule.balanceUsd = plan.balanceUsd;
+  schedule.volumeRegime = plan.volumeRegime;
+  return plan;
+}
+
+function scheduleNextWake(plan) {
+  if (wakeTimer) clearTimeout(wakeTimer);
+  schedule.nextRunAt = new Date(Date.now() + plan.delayMs).toISOString();
+  wakeTimer = setTimeout(onWakeTimer, plan.delayMs);
+  wakeTimer.unref();
+}
+
+async function onWakeTimer() {
+  wakeTimer = null;
+  if (schedule.running) {
+    // A session is still going; check back shortly after it ends.
+    wakeTimer = setTimeout(onWakeTimer, 60000);
+    wakeTimer.unref();
+    return;
+  }
+  const started = runSession("scheduled, " + (schedule.pacingMode || "self-paced"));
+  if (!started) {
+    try { scheduleNextWake(await planNextWake()); } catch { scheduleNextWake({ delayMs: 5 * 60000 }); }
+  }
+}
+
+async function afterSession() {
+  if (!schedule.enabled) return;
+  try {
+    const plan = await planNextWake({ consumeRequest: true });
+    scheduleNextWake(plan);
+    log("next wake in " + plan.nextWakeMinutes + " min (" + plan.pacingMode + ", $" + plan.balanceUsd.toFixed(2) + " USDC, volume " + plan.volumeRegime + ")");
+  } catch (e) {
+    log("next wake planning failed, retrying in 10 min", String(e && e.message || e));
+    scheduleNextWake({ delayMs: 10 * 60000 });
+  }
+}
+
+function schedulerView(paused) {
+  return {
+    enabled: schedule.enabled && !paused,
+    paused,
+    mode: "self-paced",
+    intervalHours: schedule.nextWakeMinutes != null ? Number((schedule.nextWakeMinutes / 60).toFixed(3)) : schedule.intervalHours,
+    legacyIntervalHours: schedule.intervalHours,
+    running: schedule.running,
+    lastRunAt: schedule.lastRunAt,
+    nextRunAt: paused ? null : schedule.nextRunAt,
+    pacingMode: schedule.pacingMode,
+    nextWakeMinutes: schedule.nextWakeMinutes,
+    wakeReason: schedule.wakeReason,
+    pacingBalanceUsd: schedule.balanceUsd,
+    volumeRegime: schedule.volumeRegime,
+  };
+}
 
 function log(...a) { console.log("[mind-server]", ...a); }
 
@@ -106,6 +195,7 @@ function runSession(reason) {
   child.on("close", (code) => {
     if (killer) clearTimeout(killer);
     schedule.running = false;
+    afterSession();
     let parsed = null;
     try { parsed = JSON.parse(out); } catch {}
     schedule.lastResult = parsed
@@ -135,13 +225,15 @@ function startScheduler() {
     setTimeout(() => runSession("startup, no creations yet"), 5000);
   }
   if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
-  const ms = schedule.intervalHours * 3600000;
-  schedule.nextRunAt = new Date(Date.now() + ms).toISOString();
-  setInterval(() => {
-    schedule.nextRunAt = new Date(Date.now() + ms).toISOString();
-    runSession("scheduled");
-  }, ms).unref();
-  log("scheduler enabled, every " + schedule.intervalHours + "h");
+  // Self-paced dynamic scheduler: the next wake is recomputed after every session from the
+  // live USDC balance, coin volume, and any set_next_wake request from the Core.
+  planNextWake().then((plan) => {
+    scheduleNextWake(plan);
+    log("self-paced scheduler enabled, first wake in " + plan.nextWakeMinutes + " min (" + plan.pacingMode + ")");
+  }).catch(() => {
+    scheduleNextWake({ delayMs: 10 * 60000 });
+  });
+  log("scheduler enabled, self-paced by balance and coin volume");
 
   // Dormant funding wake-up detector: checks wallet balance every 60s when dormant ($0)
   // so the Core wakes up within ~60s of receiving its first USDC funding instead of waiting 6h.
@@ -149,14 +241,18 @@ function startScheduler() {
     let wakeOwner = null;
     try { wakeOwner = keypairFromSecret(process.env.MIND_WALLET_PRIVATE_KEY).publicKey.toBase58(); } catch {}
     if (wakeOwner) {
-      let lastKnownUsdc = 0;
+      let lastKnownUsdc = null;
       const pollMs = Math.max(15000, Number(process.env.MIND_FUNDING_POLL_MS || 60000));
       setInterval(async () => {
         if (schedule.running || isAutonomousPaused()) return;
         try {
           const b = await readWalletBudget({ owner: wakeOwner, rpcUrl: process.env.SOLANA_RPC_URL || undefined });
           const bal = Number(b.usdc || 0);
-          const wasDormant = lastKnownUsdc <= 0.01;
+          const wasDormant = lastKnownUsdc != null && lastKnownUsdc <= 0.01;
+          const prevBal = lastKnownUsdc;
+          // Fee inflow lifted the Core out of light breathing or survival standby: resume right away.
+          const liftedOut = prevBal != null && prevBal > 0.01 && pacingModeForBalance(prevBal) !== "ACTIVE" &&
+            pacingRank(pacingModeForBalance(bal)) > pacingRank(pacingModeForBalance(prevBal));
           lastKnownUsdc = bal;
           if (wasDormant && bal > 0.01) {
             log("funding detected: $" + bal.toFixed(2) + " USDC, waking up immediately");
@@ -169,6 +265,11 @@ function startScheduler() {
               });
             } catch {}
             runSession("funding detected ($" + bal.toFixed(2) + " USDC)");
+          } else if (liftedOut && schedule.enabled) {
+            log("fee inflow lifted balance from $" + prevBal.toFixed(2) + " to $" + bal.toFixed(2) + " USDC, resuming early");
+            if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+            try { await planNextWake(); } catch {}
+            runSession("fee inflow resumed pacing ($" + bal.toFixed(2) + " USDC)");
           }
         } catch {
           // Transient RPC hiccup — will retry on next 60s tick
@@ -307,7 +408,7 @@ const server = http.createServer(async (req, res) => {
         pluginCounts: plugins.counts || null,
         creations: studio.pieces().length,
         dataDirPersistent: DATA_DIR === "/data" || DATA_DIR.startsWith("/data/"),
-        scheduler: { enabled: schedule.enabled, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt, runs: schedule.runs },
+        scheduler: { ...schedulerView(isAutonomousPaused()), runs: schedule.runs },
         budget: budgetSummary(),
         uptimeSec: Math.round(process.uptime()),
       });
@@ -372,7 +473,7 @@ const server = http.createServer(async (req, res) => {
             ? "BUILDING LIVE"
             : (cachedUsdc > 0.01 ? "AWAKE" : "WAITING FOR FUNDING"),
         billingMode: process.env.MIND_BILLING_MODE || (process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1" ? "x402" : "xai"),
-        scheduler: { enabled: schedule.enabled && !paused, paused, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: paused ? null : schedule.nextRunAt },
+        scheduler: schedulerView(paused),
       });
     }
 
