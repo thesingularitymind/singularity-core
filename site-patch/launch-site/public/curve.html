@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Singularity Curve | THE SINGULARITY</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="description" content="Ride the singularity curve: every sourced moment from the first use of the word to this year's breakthroughs in models, math, robotics and flying cars.">
+<link rel="stylesheet" href="theme/active.css">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/curve2.css">
+<link rel="stylesheet" href="theme/chrome.css">
+<script src="theme/chrome.js" data-root="" data-page="curve"></script>
+</head>
+<body class="cv">
+<main>
+<section class="journey" id="journey">
+  <div class="stage" id="stage">
+    <div class="dust d1" aria-hidden="true"></div><div class="dust d2" aria-hidden="true"></div>
+    <div class="bigyear" id="bigYear" aria-hidden="true">1958</div>
+    <div class="light" aria-hidden="true"></div>
+
+    <div class="world" id="world">
+      <svg id="curveSvg" class="curve-svg" aria-hidden="true"></svg>
+      <div class="cards" id="cards"></div>
+    </div>
+
+    <div class="intro" id="intro">
+      <p class="kick"><i></i>02 / The Singularity Curve</p>
+      <h1><span class="l1">It only goes</span><span class="l2">one way.</span></h1>
+      <p class="sub"><b id="nEvents">0</b> sourced moments. <b id="nYears">0</b> years. One direction.</p>
+      <p class="cue"><span class="wheel"></span>Scroll to ride the curve</p>
+    </div>
+
+    <div class="hud hud-tl" id="hudTl">
+      <div class="h-count"><b id="hudIdx">01</b><span>/</span><span id="hudTot">00</span></div>
+      <div class="h-cat" id="hudCat"></div>
+    </div>
+    <div class="hud hud-tr">
+      <button class="tgl" id="metrToggle" type="button" aria-pressed="false"><span class="sw"></span>METR time horizon</button>
+      <div class="metr-note" id="metrNote" hidden>Dashed line: how long a task frontier AI can finish, log scale. <a href="https://metr.org/blog/2025-03-19-measuring-ai-ability-to-complete-long-tasks/" target="_blank" rel="noopener">Source</a></div>
+    </div>
+    <div class="finale" id="finale" aria-hidden="true"><span>You are here.</span><em>The next point is unwritten.</em></div>
+
+    <div class="scrub" id="scrub">
+      <div class="s-track" id="sTrack">
+        <div class="s-ticks" id="sTicks"></div>
+        <div class="s-years" id="sYears"></div>
+        <div class="s-fill" id="sFill"></div>
+        <div class="s-thumb" id="sThumb" role="slider" tabindex="0" aria-label="Move through the curve" aria-valuemin="1" aria-valuemax="1" aria-valuenow="1"><b id="sYear">1958</b></div>
+        <div class="s-tip" id="sTip" hidden></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="ledger" id="chronicle">
+  <div class="wrap">
+    <header class="l-head">
+      <h2 class="rv">The ledger.</h2>
+      <p class="rv">Every point on the curve, in order, with its source. <span id="mindNote"></span></p>
+      <div class="filters rv" id="legend" aria-label="Filter by topic"></div>
+    </header>
+    <div class="years" id="clist"></div>
+  </div>
+</section>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="detail" id="detail" role="dialog" aria-modal="false" aria-labelledby="dTitle" hidden>
+  <button class="x" id="dClose" type="button" aria-label="Close">&times;</button>
+  <div class="d-glyph" id="dGlyph" aria-hidden="true"></div>
+  <div class="d-top"><span class="d-date" id="dDate"></span><span class="d-cat" id="dCat"></span></div>
+  <h3 id="dTitle"></h3>
+  <p id="dText"></p>
+  <blockquote id="dQuote" hidden></blockquote>
+  <div class="d-foot"><a class="d-link" id="dLink" href="#" target="_blank" rel="noopener">Read the source <span>&rarr;</span></a><span class="d-src" id="dSrc"></span></div>
+  <div class="d-nav"><button type="button" id="dPrev">&larr; Earlier</button><span id="dPos"></span><button type="button" id="dNext">Later &rarr;</button></div>
+</aside>
+
+<script src="data/curve-events.js"></script>
+<script src="assets/curve2.js"></script>
+</body>
+</html>

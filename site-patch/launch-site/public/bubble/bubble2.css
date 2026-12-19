@@ -1,0 +1,76 @@
+/* Bubble Watch redesign layer: a live bubble field hero, bubble heatmaps, editorial heads. */
+:root{--hh:58px}
+.bhero{position:relative;height:calc(100svh - var(--hh) - 40px);min-height:560px;overflow:hidden;isolation:isolate;border-bottom:1px solid var(--line);background:radial-gradient(90% 80% at 70% 40%,rgba(255,138,43,.08),transparent 60%),var(--bg)}
+#field{position:absolute;inset:0;width:100%;height:100%;z-index:0;cursor:default}
+.bhero:before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:radial-gradient(60% 70% at 18% 75%,rgba(5,3,2,.85),transparent 70%)}
+.bh-copy{position:absolute;left:max(32px,calc((100% - 1320px)/2));bottom:12%;z-index:2;max-width:640px;pointer-events:none}
+.bh-copy .stamp{pointer-events:auto}
+.bh-kick{display:flex;align-items:center;gap:10px;font-family:var(--font-mono);font-size:12px;letter-spacing:.22em;text-transform:uppercase;color:var(--accent-2)}
+.bh-kick i{width:7px;height:7px;border-radius:50%;background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.bh-copy h1{margin:18px 0 0;font-family:var(--font-display);font-weight:700;font-size:clamp(58px,9.5vw,156px);line-height:.85;letter-spacing:-.055em;text-shadow:0 10px 60px rgba(0,0,0,.8)}
+.bh-copy h1 em{font-style:normal;background:linear-gradient(100deg,#FFE2B8,#FF8A2B 40%,#7BE0A3 75%,#FF6A5C);-webkit-background-clip:text;background-clip:text;color:transparent}
+.bh-sub{margin:22px 0 22px;max-width:480px;color:var(--text-soft);font-size:clamp(15px,1.2vw,18px);text-shadow:0 2px 20px #000}
+.bh-sub .g{color:var(--up)}.bh-sub .r{color:var(--down)}
+.bh-copy .stamp{display:inline-block;background:rgba(10,6,4,.7);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);border-radius:3px}
+.bh-tip{position:absolute;z-index:3;pointer-events:none;padding:10px 13px;border:1px solid var(--line-strong);background:rgba(10,6,4,.88);border-radius:3px;font-size:13px;transform:translate(-50%,calc(-100% - 14px));white-space:nowrap}
+.bh-tip b{display:block;font-family:var(--font-display);font-size:16px}
+.bh-tip span{font-family:var(--font-mono);font-size:11.5px;color:var(--muted)}
+.bh-tip .up{color:var(--up)}.bh-tip .down{color:var(--down)}
+.bh-down{position:absolute;right:max(32px,calc((100% - 1320px)/2));bottom:28px;z-index:2;display:flex;align-items:center;gap:12px;font-family:var(--font-mono);font-size:11px;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+.bh-down i{width:1px;height:46px;background:linear-gradient(var(--accent),transparent);animation:drip 2s var(--ease) infinite}
+@keyframes drip{0%{transform:scaleY(0);transform-origin:top}50%{transform:scaleY(1);transform-origin:top}51%{transform-origin:bottom}100%{transform:scaleY(0);transform-origin:bottom}}
+
+/* kill the KPI row */
+.kpis{display:none!important}
+
+/* editorial section heads */
+main.wrap{padding-top:40px}
+.block{margin-top:110px}
+.block-head{align-items:flex-end;margin-bottom:34px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.block-head h2{font-size:clamp(36px,4.6vw,68px);font-weight:700;letter-spacing:-.045em;line-height:.95;gap:18px}
+.block-head h2 .sec-no{font-family:var(--font-display);font-size:.62em;color:transparent;-webkit-text-stroke:1px var(--accent);background:none;border:0;padding:0;letter-spacing:-.02em}
+
+/* money: two giant numbers facing off */
+.money-grid{gap:0;border-top:1px solid var(--line-strong);border-bottom:1px solid var(--line-strong)}
+.money{border:0;border-radius:0;background:none!important;padding:40px 40px 40px 0}
+.money.back{padding:40px 0 40px 40px;border-left:1px solid var(--line-strong)}
+.money .big{font-size:clamp(72px,11vw,176px);font-weight:700;background:linear-gradient(180deg,var(--hot),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+.money.back .big{background:linear-gradient(180deg,var(--text),var(--muted));-webkit-background-clip:text;background-clip:text;color:transparent}
+.money-foot{border:0;padding:18px 0 0;grid-column:1/-1}
+
+/* heatmaps become bubbles */
+.heat,.heat-tokens{display:flex!important;flex-wrap:wrap;justify-content:center;align-items:center;gap:10px;padding:10px 0 6px}
+.tile{--d:calc(86px + var(--m,0) * 96px);width:var(--d);height:var(--d);min-height:0!important;padding:8px!important;border-radius:50%!important;align-items:center;justify-content:center;text-align:center;gap:2px;border:1px solid rgba(255,226,184,.14);box-shadow:inset -8px -10px 24px rgba(0,0,0,.35),inset 6px 8px 18px rgba(255,255,255,.06);transition:transform .45s cubic-bezier(.3,1.6,.4,1)!important;animation:bob 6s ease-in-out infinite;animation-delay:calc(var(--m,0) * -6s)}
+.tile:before{content:"";position:absolute;left:22%;top:14%;width:22%;height:14%;border-radius:50%;background:radial-gradient(rgba(255,255,255,.35),transparent 70%);transform:rotate(-30deg);pointer-events:none}
+.tile:hover{transform:scale(1.12)!important;z-index:2}
+.tile>div{display:flex;flex-direction:column;align-items:center;min-width:0;max-width:100%}
+.tile .nm{display:none}
+.tile .sym{font-size:calc(14px + var(--m,0) * 10px)!important}
+.tile .pc{font-size:12px}
+.tile .sz{position:static!important;font-size:10px;order:3}
+@keyframes bob{50%{translate:0 -5px}}
+.legend{justify-content:center}
+
+/* tables: lighter, more editorial */
+.table-wrap{border:0!important;background:none!important;margin-top:26px}
+.tbl th{background:none!important;font-family:var(--font-mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase}
+.tbl tbody tr{transition:background .3s}
+.tbl tbody tr:hover{background:linear-gradient(90deg,var(--accent-soft),transparent 80%)}
+.tbl tr.flash{animation:flash 2.2s var(--ease)}
+@keyframes flash{0%,30%{background:rgba(255,138,43,.35)}100%{background:transparent}}
+
+/* dex cards: tilt-ready glass chips */
+.dx{transition:transform .4s var(--ease),border-color .3s!important}
+.dx:hover{transform:translateY(-4px) rotate(-.6deg)}
+
+@media (max-width:760px){
+  .bhero{height:calc(100svh - var(--hh) - 40px);min-height:520px}
+  .bh-copy{left:18px;right:18px;bottom:72px}
+  .bh-down{display:none}
+  .bhero:before{background:linear-gradient(0deg,rgba(5,3,2,.94) 0,rgba(5,3,2,.86) 48%,transparent 66%)}
+  .money,.money.back{padding:28px 0;border-left:0}
+  .money.back{border-top:1px solid var(--line-strong)}
+  .tile{--d:calc(72px + var(--m,0) * 60px)}
+  .block{margin-top:80px}
+}
+@media (prefers-reduced-motion:reduce){.tile{animation:none}.bh-down i{animation:none}}

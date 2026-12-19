@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bubble Watch | THE SINGULARITY</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<meta name="description" content="Bubble Watch: AI stocks, AI crypto tokens and AI market news, as dated snapshots. Informational only, not financial advice.">
+<link rel="stylesheet" href="../theme/active.css">
+<link rel="stylesheet" href="bubble.css">
+<link rel="stylesheet" href="bubble2.css">
+<link rel="stylesheet" href="../theme/chrome.css">
+<script src="../theme/chrome.js" data-root="../" data-page="bubble"></script>
+</head>
+<body>
+<div class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="../"><span class="orb" aria-hidden="true"></span><span>THE SINGULARITY</span></a>
+    <nav class="nav" aria-label="Main">
+      <a href="../curve/">Curve</a><a href="../jobs/">Jobs</a><a href="../snn/">SNN</a><a href="./" aria-current="page">Bubble Watch</a><a href="../quests/">Arcade</a><a href="#">Canvas</a><a href="../wall/">Wall</a><a href="#">Orbital</a>
+    </nav>
+  </div>
+</div>
+
+<!-- market tape -->
+<div class="tape" aria-label="Market tape, snapshot">
+  <div class="tape-label">SNAPSHOT · NOT LIVE</div>
+  <div class="tape-view"><div class="tape-track" id="tape"></div></div>
+</div>
+
+<header class="bhero" id="bhero">
+  <canvas id="field" aria-hidden="true"></canvas>
+  <div class="bh-copy">
+    <p class="bh-kick"><i></i>04 / Bubble Watch</p>
+    <h1>Buildout<br>or <em>bubble?</em></h1>
+    <p class="bh-sub">Every bubble is a real AI stock or token. Size is how far it moved in the last session. <span class="g">Green rose</span>, <span class="r">red fell</span>. Tap one to pop it.</p>
+    <div class="stamp" id="stamp"></div>
+  </div>
+  <div class="bh-tip" id="bhTip" hidden></div>
+  <a class="bh-down" href="#money"><span>Scroll for the numbers</span><i aria-hidden="true"></i></a>
+</header>
+
+<main class="wrap">
+  <!-- overview -->
+  <section class="kpis" id="kpis"></section>
+
+  <!-- money in vs money back -->
+  <section class="block" id="money">
+    <div class="block-head">
+      <h2><span class="sec-no">01</span> Money in vs money back</h2>
+      <span class="count">From the current singularityonsol.com Bubble Watch board</span>
+    </div>
+    <div class="money-grid" id="moneyGrid"></div>
+  </section>
+
+  <!-- stocks -->
+  <section class="block" id="stocks">
+    <div class="block-head">
+      <h2><span class="sec-no">02</span> AI stocks</h2>
+      <div class="seg" id="stockPeriod" role="group" aria-label="Change period">
+        <button data-k="change_pct" aria-pressed="true">1 day</button>
+        <button data-k="change_5d_pct" aria-pressed="false">5 days</button>
+        <button data-k="change_1m_pct" aria-pressed="false">1 month</button>
+      </div>
+    </div>
+    <div class="heat" id="stockHeat"></div>
+    <div class="legend" id="stockLegend"></div>
+    <div class="table-wrap">
+      <table class="tbl" id="stockTable">
+        <thead><tr>
+          <th data-sort="symbol">Symbol</th><th data-sort="name">Company</th><th data-sort="group">Group</th><th class="num" data-sort="price">Price</th><th class="num" data-sort="change_pct">1 day</th><th class="num" data-sort="change_5d_pct">5 days</th><th class="num" data-sort="change_1m_pct">1 month</th><th class="spark-h">30 sessions</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p class="note" id="stockNote"></p>
+  </section>
+
+  <!-- tokens -->
+  <section class="block" id="tokens">
+    <div class="block-head">
+      <h2><span class="sec-no">03</span> AI crypto tokens</h2>
+      <div class="seg" id="tokenCat" role="group" aria-label="Token category">
+        <button data-k="all" aria-pressed="true">All AI</button>
+        <button data-k="artificial-intelligence" aria-pressed="false">AI</button>
+        <button data-k="ai-agents" aria-pressed="false">AI Agents</button>
+      </div>
+    </div>
+    <div class="heat heat-tokens" id="tokenHeat"></div>
+    <div class="legend" id="tokenLegend"></div>
+    <div class="table-wrap">
+      <table class="tbl" id="tokenTable">
+        <thead><tr>
+          <th class="c-rank">#</th><th data-sort="name">Token</th><th class="num" data-sort="price">Price</th><th class="num" data-sort="change_24h_pct">24h</th><th class="num" data-sort="change_7d_pct">7 days</th><th class="num" data-sort="market_cap">Market cap</th><th class="num" data-sort="volume_24h">24h volume</th><th class="spark-h">7 days</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button class="more" id="tokenMore" type="button">Show more tokens</button>
+    <p class="note">Source: CoinGecko public API, categories "Artificial Intelligence (AI)" and "AI Agents". Tokens listed in both appear once. Liquid-staking receipts of another listed token are left out.</p>
+  </section>
+
+  <!-- dex -->
+  <section class="block" id="dex">
+    <div class="block-head">
+      <h2><span class="sec-no">04</span> Onchain AI tokens <span class="sub">DexScreener "AI" meta</span></h2>
+      <div class="dex-tools"><span class="count" id="dexMeta"></span><button type="button" class="refresh-btn" id="liveRefresh" title="Pull fresh AI token prices from the CoinGecko and DexScreener public APIs"><span class="rdot"></span>Refresh token prices</button></div>
+    </div>
+    <div class="dex-grid" id="dexGrid"></div>
+    <p class="note">Source: DexScreener public API. Pairs DexScreener groups under its "AI" meta, deepest pool per token, pools under $50K liquidity left out. Small onchain tokens are volatile and often illiquid.</p>
+  </section>
+
+  <!-- news -->
+  <section class="block" id="news">
+    <div class="block-head">
+      <h2><span class="sec-no">05</span> AI market news</h2>
+      <span class="count" id="newsCount"></span>
+    </div>
+    <div class="news-stats" id="newsStats"></div>
+    <div class="news-list" id="newsList"></div>
+    <button class="more" id="newsMore" type="button">Show more headlines</button>
+  </section>
+
+  <section class="sources" id="sources"></section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-in">
+    <div>Informational only, not financial advice. All prices and changes are snapshots taken at the time shown, not a live feed. Nothing here is a recommendation or a prediction.</div>
+    <div class="footer-built">Built with Grok. Not affiliated with or endorsed by xAI.</div>
+  </div>
+</footer>
+
+<script src="data/bubble-data.js"></script>
+<script src="bubble.js"></script>
+<script src="field.js"></script>
+</body>
+</html>

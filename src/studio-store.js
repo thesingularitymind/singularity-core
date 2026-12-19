@@ -1,0 +1,274 @@
+// Persistent local store for the Singularity Mind Living World, studio wall, build log, projects, requests, feedback, previews, and quarantine.
+import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync } from "node:fs";
+import path from "node:path";
+import { detectPlugins } from "./plugins/registry.js";
+
+export function openStudioStore(dataDir) {
+  const root = path.join(dataDir, "studio");
+  for (const sub of ["", "artifacts", "previews", "quarantine"]) {
+    mkdirSync(path.join(root, sub), { recursive: true });
+  }
+  mkdirSync(path.join(dataDir, "tools"), { recursive: true });
+
+  const p = (...x) => path.join(root, ...x);
+  const readJ = (rel, def) => {
+    const f = p(rel);
+    return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : def;
+  };
+  const writeJ = (rel, v) => writeFileSync(p(rel), JSON.stringify(v, null, 2));
+
+  return {
+    dir: dataDir,
+    root,
+    path: p,
+    world() {
+      return readJ("world.json", {
+        name: null,
+        subtitle: null,
+        mood: "obsidian-amber",
+        thought: null,
+        nextPlan: null,
+        backdropImageDataUri: null,
+        backdropVideoDataUri: null,
+        backdropAsset: null,
+        locations: [],
+        updatedAt: null,
+        anchor: null,
+      });
+    },
+    saveWorld(patch) {
+      const prev = this.world();
+      const next = {
+        ...prev,
+        ...patch,
+        locations: Array.isArray(patch.locations) ? patch.locations : (prev.locations || []),
+        updatedAt: new Date().toISOString(),
+      };
+      writeJ("world.json", next);
+      return next;
+    },
+    upsertWorldLocation(loc) {
+      const w = this.world();
+      const list = Array.isArray(w.locations) ? [...w.locations] : [];
+      const idx = list.findIndex((x) => x.id === loc.id);
+      const now = new Date().toISOString();
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], ...loc, updatedAt: now };
+      } else {
+        list.push({ ...loc, createdAt: loc.createdAt || now, updatedAt: now });
+      }
+      w.locations = list;
+      w.updatedAt = now;
+      writeJ("world.json", w);
+      return list.find((x) => x.id === loc.id);
+    },
+    journal() {
+      return readJ("journal.json", []);
+    },
+    addJournalEntry(entry) {
+      const list = this.journal();
+      const item = {
+        id: entry.id || "journal-" + Date.now().toString(36),
+        day: entry.day || list.length + 1,
+        title: String(entry.title || "").trim(),
+        body: String(entry.body || "").trim(),
+        mood: entry.mood || null,
+        author: entry.author || "The Singularity Mind",
+        anchor: entry.anchor || null,
+        createdAt: entry.createdAt || new Date().toISOString(),
+      };
+      list.unshift(item);
+      writeJ("journal.json", list);
+      return item;
+    },
+    upgrades() {
+      return readJ("upgrades.json", []);
+    },
+    addUpgrade(upg) {
+      const list = this.upgrades();
+      const item = {
+        id: upg.id || "upg-" + Date.now().toString(36),
+        kind: upg.kind || "lesson",
+        title: String(upg.title || "").trim(),
+        detail: String(upg.detail || "").trim(),
+        code: upg.code ? String(upg.code) : null,
+        impact: upg.impact ? String(upg.impact).trim() : null,
+        createdAt: upg.createdAt || new Date().toISOString(),
+      };
+      list.unshift(item);
+      writeJ("upgrades.json", list);
+      return item;
+    },
+    usageSummary() {
+      const f = p("budget-ledger.json");
+      if (!existsSync(f)) return null;
+      try {
+        const ledger = JSON.parse(readFileSync(f, "utf8"));
+        const entries = Array.isArray(ledger.entries) ? ledger.entries : [];
+        const totalUsd = entries.reduce((s, e) => s + Number(e.usd || 0), 0);
+        const byKind = {};
+        for (const e of entries) {
+          const k = e.kind || "other";
+          byKind[k] = Number(((byKind[k] || 0) + Number(e.usd || 0)).toFixed(4));
+        }
+        return {
+          totalUsd: Number(totalUsd.toFixed(4)),
+          calls: entries.length,
+          byKind,
+        };
+      } catch {
+        return null;
+      }
+    },
+    requests() {
+      return readJ("requests.json", []);
+    },
+    addRequest(req) {
+      const list = this.requests();
+      const entry = {
+        id: req.id || "req-" + Date.now().toString(36),
+        title: String(req.title || "").trim(),
+        category: req.category || "capability",
+        why: String(req.why || "").trim(),
+        status: req.status || "pending",
+        createdAt: req.createdAt || new Date().toISOString(),
+      };
+      list.unshift(entry);
+      writeJ("requests.json", list);
+      return entry;
+    },
+    pieces() {
+      return readJ("pieces.json", []);
+    },
+    getPiece(id) {
+      return this.pieces().find((x) => x.id === id) || null;
+    },
+    savePiece(piece) {
+      const list = this.pieces();
+      const idx = list.findIndex((x) => x.id === piece.id);
+      if (idx >= 0) {
+        const prev = list[idx];
+        const versions = Array.isArray(prev.versions) ? [...prev.versions] : [];
+        versions.push({
+          version: prev.version || 1,
+          updatedAt: prev.updatedAt || prev.createdAt,
+          note: prev.note,
+        });
+        list[idx] = {
+          ...prev,
+          ...piece,
+          version: (prev.version || 1) + 1,
+          versions,
+          updatedAt: new Date().toISOString(),
+        };
+      } else {
+        list.unshift({
+          ...piece,
+          version: piece.version || 1,
+          versions: piece.versions || [],
+          createdAt: piece.createdAt || new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+        });
+      }
+      writeJ("pieces.json", list);
+      return list.find((x) => x.id === piece.id);
+    },
+    featuredId() {
+      return readJ("featured.json", { id: null }).id;
+    },
+    setFeatured(id) {
+      writeJ("featured.json", { id, updatedAt: new Date().toISOString() });
+    },
+    activity() {
+      return readJ("activity.json", []);
+    },
+    logActivity(entry) {
+      const list = this.activity();
+      const item = {
+        id: entry.id || "act-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
+        at: entry.at || new Date().toISOString(),
+        action: String(entry.action || "").replace(/[\u2013\u2014]/g, ",").trim().slice(0, 140),
+        tool: String(entry.tool || "agent").trim(),
+        plugin: String(entry.plugin || "xAI Grok Brain").trim(),
+        status: entry.status === "error" ? "error" : "done",
+        costUsd: Number(Number(entry.costUsd || 0).toFixed(4)),
+        sessionUsd: Number(Number(entry.sessionUsd || 0).toFixed(4)),
+      };
+      list.unshift(item);
+      writeJ("activity.json", list.slice(0, 80));
+      return item;
+    },
+    decisions() {
+      const f = p("decisions.jsonl");
+      if (!existsSync(f)) return [];
+      return readFileSync(f, "utf8")
+        .trim()
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line));
+    },
+    logDecision(entry) {
+      appendFileSync(p("decisions.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
+    },
+    projects() {
+      return readJ("projects.json", []);
+    },
+    saveProjects(projects) {
+      writeJ("projects.json", projects);
+    },
+    feedback() {
+      return readJ("feedback.json", { views: {}, reactions: {} });
+    },
+    recordView(pieceId) {
+      const fb = this.feedback();
+      fb.views[pieceId] = (fb.views[pieceId] || 0) + 1;
+      writeJ("feedback.json", fb);
+      return fb.views[pieceId];
+    },
+    recordReaction(pieceId, kind) {
+      const allowed = ["spark", "wild", "deep", "replay"];
+      if (!allowed.includes(kind)) return null;
+      const fb = this.feedback();
+      fb.reactions[pieceId] ||= { spark: 0, wild: 0, deep: 0, replay: 0 };
+      fb.reactions[pieceId][kind] = (fb.reactions[pieceId][kind] || 0) + 1;
+      writeJ("feedback.json", fb);
+      return fb.reactions[pieceId];
+    },
+    quarantined() {
+      const qDir = p("quarantine");
+      return readdirSync(qDir)
+        .filter((f) => f.endsWith(".json"))
+        .sort()
+        .map((f) => JSON.parse(readFileSync(path.join(qDir, f), "utf8")));
+    },
+    studioSnapshot(mindMeta = {}) {
+      const pieces = this.pieces();
+      const fb = this.feedback();
+      const enriched = pieces.map((x) => ({
+        ...x,
+        views: fb.views[x.id] || 0,
+        reactions: fb.reactions[x.id] || { spark: 0, wild: 0, deep: 0, replay: 0 },
+      }));
+      const featId = this.featuredId();
+      const featured = enriched.find((x) => x.id === featId) || enriched[0] || null;
+      const toolsFile = path.join(dataDir, "tools", "registry.json");
+      const tools = existsSync(toolsFile) ? JSON.parse(readFileSync(toolsFile, "utf8")) : [];
+      return {
+        world: this.world(),
+        journal: this.journal(),
+        upgrades: this.upgrades(),
+        usage: this.usageSummary(),
+        requests: this.requests(),
+        featured,
+        pieces: enriched,
+        projects: this.projects(),
+        activity: this.activity(),
+        buildLog: this.decisions().slice(-30).reverse(),
+        tools,
+        plugins: detectPlugins(),
+        quarantineCount: this.quarantined().length,
+        mind: mindMeta,
+      };
+    },
+  };
+}

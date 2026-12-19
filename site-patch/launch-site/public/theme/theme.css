@@ -1,0 +1,110 @@
+/* ==========================================================================
+   THE SINGULARITY: shared theme
+   Every page pulls ALL colors, fonts, radii and glows from this file.
+   Page CSS must only use these custom properties (var(--...)), never raw
+   colors or font names. To retheme the whole site, edit the values here.
+   Neutral dark default. Swap for the chosen home look later.
+   Fonts: self-hosted in ./fonts/ when available, with system fallbacks.
+   ========================================================================== */
+
+@font-face{font-family:"TS Display";src:url("fonts/SpaceGrotesk-normal.woff2") format("woff2");font-weight:300 700;font-display:swap}
+@font-face{font-family:"TS Body";src:url("fonts/Manrope-VariableFont_wght.ttf") format("truetype");font-weight:200 800;font-display:swap}
+@font-face{font-family:"TS Serif";src:url("fonts/InstrumentSerif-normal.woff2") format("woff2");font-weight:400;font-style:normal;font-display:swap}
+@font-face{font-family:"TS Serif";src:url("fonts/InstrumentSerif-italic.woff2") format("woff2");font-weight:400;font-style:italic;font-display:swap}
+@font-face{font-family:"TS Mono";src:url("fonts/JetBrainsMono-normal.woff2") format("woff2");font-weight:100 800;font-display:swap}
+
+:root{
+  color-scheme:dark;
+
+  /* surfaces */
+  --bg:#07070C;
+  --bg-2:#0B0B13;
+  --surface:#0F0F19;
+  --surface-2:#151523;
+  --surface-3:#1C1C2D;
+  --line:rgba(255,255,255,.08);
+  --line-strong:rgba(255,255,255,.18);
+
+  /* text */
+  --text:#F3F1EC;
+  --text-soft:#CFCBE0;
+  --muted:#9A95B3;
+  --faint:#6C6885;
+
+  /* brand accents */
+  --accent:#9B8CFF;
+  --accent-2:#FFE9C2;
+  --accent-soft:rgba(155,140,255,.14);
+  --on-accent:#0A0714;
+
+  /* status (market up / down, alerts) */
+  --up:#3DDC97;
+  --down:#FF5C7A;
+  --live:#FF3B4E;
+  --warn:#FFB547;
+  --on-live:#FFFFFF;
+
+  /* heatmaps: diverging scale, negative -> neutral -> positive */
+  --heat-neg-3:#B3223F;
+  --heat-neg-2:#7E2136;
+  --heat-neg-1:#451B2A;
+  --heat-zero:#1A1A28;
+  --heat-pos-1:#163D31;
+  --heat-pos-2:#1D6B4C;
+  --heat-pos-3:#22A66C;
+
+  /* category colors (SNN channels, chart series) */
+  --cat-1:#9B8CFF;
+  --cat-2:#5CC8FF;
+  --cat-3:#3DDC97;
+  --cat-4:#FFB547;
+  --cat-5:#FF7AB6;
+  --cat-6:#FFE9C2;
+  --cat-7:#C0C6D9;
+
+  /* glows and shadows */
+  --glow:0 0 40px rgba(155,140,255,.35);
+  --glow-soft:0 0 80px rgba(155,140,255,.18);
+  --glow-accent-2:0 0 36px rgba(255,233,194,.25);
+  --shadow:0 24px 60px rgba(0,0,0,.45);
+
+  /* fonts */
+  --font-display:"TS Display","Space Grotesk","Sora",system-ui,sans-serif;
+  --font-body:"TS Body","Manrope","Instrument Sans",system-ui,sans-serif;
+  --font-serif:"TS Serif","Instrument Serif",Georgia,serif;
+  --font-mono:"TS Mono","JetBrains Mono",ui-monospace,SFMono-Regular,monospace;
+
+  /* radii and layout */
+  --radius-sm:8px;
+  --radius:16px;
+  --radius-lg:24px;
+  --radius-pill:999px;
+  --max:1280px;
+  --gutter:24px;
+
+  /* motion */
+  --ease:cubic-bezier(.2,.7,.2,1);
+}
+
+/* ---- Page extras added for Side Quests (arcade) and The Wall ----
+   Added, not renamed. Safe to restyle with the rest of the file. */
+@font-face{font-family:"TS Pixel";src:url("fonts/PixelifySans-VariableFont_wght.ttf") format("truetype");font-weight:400 700;font-display:swap}
+@font-face{font-family:"TS Arcade";src:url("fonts/PressStart2P-Regular.ttf") format("truetype");font-weight:400;font-display:swap}
+:root{
+  --font-pixel:"TS Pixel","Pixelify Sans",monospace;
+  --font-arcade:"TS Arcade","Press Start 2P",monospace;
+
+  /* The Wall: post-it papers and ink */
+  --note-ink:#16131F;
+  --note-ink-soft:#4A4560;
+  --note-1:#F6E7A1;
+  --note-2:#CFC6FF;
+  --note-3:#FFC9B3;
+  --note-4:#BFEBD6;
+  --note-5:#BFDDF7;
+  --note-6:#F4F1EA;
+  --board:#09090F;
+  --board-dot:rgba(255,255,255,.06);
+  --pin:#FF5C7A;
+  --tape:rgba(255,255,255,.22);
+}

@@ -1,0 +1,30 @@
+/* The Wall redesign layer: hero notes you can grab, a flashlight board, notes that breathe. */
+.wall-head-in{grid-template-columns:1.15fr .85fr;align-items:center}
+.wall-line{margin-top:22px;font-family:var(--font-serif);font-style:italic;font-size:22px;color:var(--text-soft)}
+.wall-line b{font-family:var(--font-display);font-style:normal;font-weight:700;color:var(--accent);font-size:1.05em}
+.hero-notes{position:relative;height:380px;perspective:900px}
+.hn{position:absolute;display:flex;flex-direction:column;gap:10px;width:210px;min-height:190px;padding:34px 20px 18px;border:0;text-align:left;color:var(--note-ink);box-shadow:0 30px 60px rgba(0,0,0,.55),inset 0 -30px 40px rgba(0,0,0,.06);transform:translate3d(var(--px,0),var(--py,0),0) rotate(var(--r));transition:transform .6s cubic-bezier(.2,1.3,.4,1),box-shadow .4s;font:inherit}
+.hn b{font-family:var(--font-serif);font-style:italic;font-weight:400;font-size:26px;line-height:1.05}
+.hn em{font-style:normal;font-size:14px;line-height:1.35;color:var(--note-ink-soft)}
+.hn .pin{position:absolute;left:50%;top:10px;width:14px;height:14px;margin-left:-7px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#ffb27a,var(--pin) 60%,#7a2a08);box-shadow:0 3px 6px rgba(0,0,0,.5)}
+.hn1{--r:-7deg;left:2%;top:30px;background:var(--note-2)}
+.hn2{--r:5deg;right:4%;top:0;background:var(--note-4);width:180px;min-height:160px}
+.hn-blank{--r:-2deg;left:28%;top:150px;background:var(--note-1);cursor:pointer;outline:none}
+.hn-blank:after{content:"";position:absolute;inset:auto 18px 16px 18px;height:1px;background:repeating-linear-gradient(90deg,var(--note-ink-soft) 0 6px,transparent 6px 10px);opacity:.5}
+.hn-blank:hover,.hn-blank:focus-visible{transform:translate3d(var(--px,0),calc(var(--py,0px) - 12px),0) rotate(0deg) scale(1.06);box-shadow:0 40px 80px rgba(0,0,0,.6),0 0 60px rgba(255,138,43,.35)}
+.hn-blank:hover .pin{animation:wig .5s ease-in-out}
+@keyframes wig{25%{transform:rotate(-14deg)}75%{transform:rotate(14deg)}}
+.board{height:min(84vh,860px)!important}
+.board::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(420px circle at var(--fx,50%) var(--fy,40%),rgba(255,170,90,.10),transparent 65%);transition:opacity .4s}
+.world .note{animation:breathe 7s ease-in-out infinite;animation-delay:calc(var(--i,0) * -1.3s)}
+.world .note:hover{animation-play-state:paused}
+@keyframes breathe{50%{rotate:.9deg;translate:0 -3px}}
+@media (max-width:860px){
+  .wall-head-in{grid-template-columns:1fr}
+  .hero-notes{height:250px}
+  .hn{width:160px;min-height:140px;padding:28px 14px 14px}.hn b{font-size:20px}.hn em{font-size:12px}
+  .hn2{width:140px;min-height:120px}
+  .hn-blank{left:30%;top:96px}
+  .wall-line{font-size:19px}
+}
+@media (prefers-reduced-motion:reduce){.world .note{animation:none}.hn{transition:none}.hn-blank:hover .pin{animation:none}}

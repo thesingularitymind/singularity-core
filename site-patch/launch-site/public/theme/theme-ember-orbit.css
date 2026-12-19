@@ -1,0 +1,81 @@
+/* ==========================================================================
+   THE SINGULARITY: Ember Orbit theme (round 4, finalized)
+   Drop-in for singularity-pages/theme/theme.css. Same variable names.
+   Palette: near-black with ember orange and a white-hot core.
+   See THEME.md for how each token is used.
+   ========================================================================== */
+@font-face{font-family:"Chakra Petch";src:url("fonts/ChakraPetch-Regular.ttf") format("truetype");font-weight:400}
+@font-face{font-family:"Chakra Petch";src:url("fonts/ChakraPetch-Medium.ttf") format("truetype");font-weight:500}
+@font-face{font-family:"Chakra Petch";src:url("fonts/ChakraPetch-SemiBold.ttf") format("truetype");font-weight:600}
+@font-face{font-family:"Chakra Petch";src:url("fonts/ChakraPetch-Bold.ttf") format("truetype");font-weight:700}
+@font-face{font-family:"Sora";src:url("fonts/Sora-VariableFont_wght.ttf") format("truetype");font-weight:100 800}
+@font-face{font-family:"JetBrains Mono";src:url("fonts/JetBrainsMono-normal.woff2") format("woff2");font-weight:100 800}
+:root{
+  color-scheme:dark;
+  /* surfaces */
+  --bg:#050302;
+  --bg-2:#0A0604;
+  --surface:#0E0906;
+  --surface-2:#140D08;
+  --surface-3:#1C120B;
+  --line:rgba(255,196,140,.10);
+  --line-strong:rgba(255,196,140,.26);
+  /* text */
+  --text:#FFF4E8;
+  --text-soft:#E6D2BF;
+  --muted:#A8907C;
+  --faint:#6E5A4B;
+  /* brand */
+  --accent:#FF8A2B;
+  --accent-2:#FFE2B8;
+  --accent-soft:rgba(255,138,43,.14);
+  --on-accent:#140700;
+  --hot:#FFF6E3;
+  /* status */
+  --up:#7BE0A3;
+  --down:#FF6A5C;
+  --live:#FF8A2B;
+  --warn:#FFB547;
+  --on-live:#140700;
+  /* glow + shadow */
+  --glow:0 0 40px rgba(255,138,43,.40);
+  --glow-soft:0 0 80px rgba(255,138,43,.18);
+  --shadow:0 24px 60px rgba(0,0,0,.55);
+  /* type */
+  --font-display:"Chakra Petch","Space Grotesk",system-ui,sans-serif;
+  --font-body:"Sora",system-ui,sans-serif;
+  --font-mono:"JetBrains Mono",ui-monospace,monospace;
+  /* shape */
+  --radius-sm:2px;
+  --radius:4px;
+  --radius-lg:8px;
+  --radius-pill:999px;
+  --max:1320px;
+  --gutter:40px;
+  --ease:cubic-bezier(.2,.7,.2,1);
+  /* HUD + orbit motif */
+  --grid:rgba(255,190,130,.055);
+  --orbit:rgba(255,196,140,.22);
+  --orbit-faint:rgba(255,196,140,.10);
+  --hud-glass:rgba(10,6,4,.62);
+  /* black hole shader palette */
+  --bh-hot:#FFF6E3; --bh-mid:#FF9A3D; --bh-cool:#A8340A;
+}
+
+/* ---- Drop-in extras: tokens the shared theme.css defines for page-specific features ---- */
+:root{
+  /* heatmaps (Bubble Watch): keep red = down / green = up for readability */
+  --heat-neg-3:#B8341C; --heat-neg-2:#7A2414; --heat-neg-1:#3E150C;
+  --heat-zero:#140D08;
+  --heat-pos-1:#17301F; --heat-pos-2:#23512F; --heat-pos-3:#2F8A4C;
+  /* category chips: ember family, one cool accent for contrast */
+  --cat-1:#FF8A2B; --cat-2:#FFD39A; --cat-3:#E8641B; --cat-4:#FFE2B8; --cat-5:#C9542A; --cat-6:#A8340A; --cat-7:#D9C3AE;
+  --glow-accent-2:0 0 36px rgba(255,226,184,.25);
+  --font-serif:"Instrument Serif",Georgia,serif;
+  --font-pixel:"Pixelify Sans",monospace;
+  --font-arcade:"Press Start 2P",monospace;
+  /* The Wall post-its: warm paper tones that sit on black */
+  --note-ink:#1A0E06; --note-ink-soft:#5A3A22;
+  --note-1:#FFE2B8; --note-2:#FFC48A; --note-3:#FFD9A3; --note-4:#F4E4CF; --note-5:#FFB472; --note-6:#FFF4E8;
+  --board:#070402; --board-dot:rgba(255,190,130,.07); --pin:#FF6A2B; --tape:rgba(255,214,170,.22);
+}

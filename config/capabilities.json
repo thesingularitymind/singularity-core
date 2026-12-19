@@ -1,0 +1,98 @@
+{
+  "_note": "Capabilities gate for the Singularity Mind studio. Every creative channel enforces spend caps, the mandatory safety gate, and the kill switch (MIND_CAPABILITIES_KILL=1 or <data>/CAPABILITIES_OFF). Locked channels stay OFF.",
+  "killSwitch": false,
+  "autoPostStudio": true,
+  "safetyGateRequired": true,
+  "buildBudgetMode": {
+    "enabled": true,
+    "budgetUsdPerDay": 0.75,
+    "budgetUsdPerMonth": 20,
+    "_note": "Daily autonomous decision loop picks creative work inside this fixed API budget."
+  },
+  "capabilities": {
+    "essays": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.3,
+      "budgetUsdPerMonth": 9,
+      "sandbox": "daily journal; safety-gated auto-post to Mind page"
+    },
+    "web-creations": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.6,
+      "budgetUsdPerMonth": 16,
+      "sandbox": "self-contained HTML/JS/CSS in strict sandbox='allow-scripts' iframe; headless self-review + safety gate"
+    },
+    "art": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.35,
+      "budgetUsdPerMonth": 7,
+      "sandbox": "code-drawn high-res PNG/SVG canvases + optional capped image hook; safety gate"
+    },
+    "motion": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.35,
+      "budgetUsdPerMonth": 7,
+      "sandbox": "animated SVG/Canvas + local ffmpeg GIF/WebM capture; safety gate"
+    },
+    "writing": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.25,
+      "budgetUsdPerMonth": 7,
+      "sandbox": "essays, stories, poems, manifestos, interactive fiction; 7-entry naming rule + safety gate"
+    },
+    "live-data": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.05,
+      "budgetUsdPerMonth": 1,
+      "sandbox": "read-only GET to singularity-levels mind-stats API"
+    },
+    "research": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.1,
+      "budgetUsdPerMonth": 3,
+      "sandbox": "read-only public web/news context loader"
+    },
+    "self-tools": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.2,
+      "budgetUsdPerMonth": 5,
+      "sandbox": "sandboxed node:vm helper scripts under <data>/tools/; no fs, no network, no env, no child_process"
+    },
+    "feedback": {
+      "enabled": true,
+      "requiresDevApproval": false,
+      "budgetUsdPerDay": 0.05,
+      "budgetUsdPerMonth": 1,
+      "sandbox": "read-only anonymous view & reaction aggregates from studio page API"
+    },
+    "short-posts": {
+      "enabled": false,
+      "requiresDevApproval": true,
+      "budgetUsdPerDay": 0,
+      "budgetUsdPerMonth": 0,
+      "sandbox": "LOCKED: drafts only; never posts to X without explicit dev approval"
+    },
+    "wallets-money": {
+      "enabled": false,
+      "requiresDevApproval": true,
+      "budgetUsdPerDay": 0,
+      "budgetUsdPerMonth": 0,
+      "sandbox": "LOCKED: zero money, zero wallets beyond read-only journal reference"
+    },
+    "site-edits": {
+      "enabled": false,
+      "requiresDevApproval": true,
+      "budgetUsdPerDay": 0,
+      "budgetUsdPerMonth": 0,
+      "sandbox": "LOCKED: no changes to the rest of the site without explicit dev approval"
+    }
+  }
+}

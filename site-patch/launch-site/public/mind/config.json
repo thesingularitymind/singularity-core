@@ -1,0 +1,9 @@
+{
+  "rpc": "https://solana-rpc.publicnode.com",
+  "journal": "6kqT3SrSwd7xqcGHcie2kANqAzHusYU5pgJtjRSXDozb",
+  "asset": "AyMAr14PWDHZipykQcTbYmRmP18nL7WGGhzR24sC6ofE",
+  "identityPda": "AEDwCfnmesnjtxdXatZyha79pEFccBfC5HMNwM8WMoZe",
+  "identityOwner": "4TYoTWFP9sbXb7W78ByTzCLm8QmgnYaU7kzaeHDErMFG",
+  "genesis": "80d58092431d95fc0dcfc027367356c18bff26b107aff382ea97d392eb0c8000",
+  "snapshot": "data/chain-snapshot.json"
+}

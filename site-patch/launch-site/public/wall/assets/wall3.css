@@ -1,0 +1,73 @@
+/* The Wall v2: a round board, notes in rings around the Mind's event horizon. */
+.board-shell{position:relative;display:grid;justify-items:center;padding:40px 0 50px;overflow:hidden}
+.board-shell:before{content:"";position:absolute;left:50%;top:50%;width:130vmin;height:130vmin;transform:translate(-50%,-50%);background:radial-gradient(circle,rgba(255,138,43,.10),transparent 58%);pointer-events:none}
+.orbit-stage{position:relative;width:min(92vw,900px);aspect-ratio:1;display:grid;place-items:center}
+#boardShell .board{position:relative;width:86%;height:86%!important;border-radius:50%;overflow:hidden;cursor:grab;
+  background:
+    radial-gradient(circle at 50% 50%,#120a06 0 16%,transparent 16.2%),
+    radial-gradient(circle at 50% 38%,#2a1b10,#1a110a 55%,#0f0a06);
+  box-shadow:inset 0 0 0 2px rgba(255,184,107,.28),inset 0 0 90px rgba(0,0,0,.75),inset 0 0 0 14px rgba(0,0,0,.35),0 40px 90px rgba(0,0,0,.7)}
+#boardShell .board::before{border-radius:50%;background-image:radial-gradient(rgba(255,214,160,.10) 1.2px,transparent 1.4px);opacity:.7}
+#boardShell .board::after{border-radius:50%}
+.world{transform-origin:50% 50%!important;transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.board.dragging .world{transition:none}
+/* frame: thick bezel with an ember rim and corner screws */
+.frame-ring{position:absolute;inset:0;border-radius:50%;pointer-events:none;
+  background:
+    radial-gradient(circle,transparent 0 85.6%,#3a2616 85.8%,#6b4522 88%,#a86a30 90.5%,#5a3a1e 93.5%,#2a1b10 96%,#120b07 100%);
+  box-shadow:0 0 0 1px rgba(255,184,107,.35),0 30px 80px rgba(0,0,0,.65),inset 0 0 30px rgba(0,0,0,.6)}
+.frame-ring:before{content:"";position:absolute;inset:6.6%;border-radius:50%;box-shadow:0 0 0 1px rgba(255,184,107,.5),0 0 26px rgba(255,138,43,.35),inset 0 0 14px rgba(0,0,0,.7)}
+.frame-ring svg{position:absolute;inset:0;width:100%;height:100%;animation:ringSpin 90s linear infinite}
+.frame-ring text{font-family:var(--font-mono);font-size:15px;letter-spacing:.32em;fill:rgba(255,226,184,.72);text-transform:uppercase}
+@keyframes ringSpin{to{transform:rotate(360deg)}}
+.frame-ring:after{content:"";position:absolute;inset:0;border-radius:50%;
+  background:
+    radial-gradient(circle at 50% 3.6%,#f0c58a 0 5px,#6b4522 6px 8px,transparent 9px),
+    radial-gradient(circle at 50% 96.4%,#f0c58a 0 5px,#6b4522 6px 8px,transparent 9px),
+    radial-gradient(circle at 3.6% 50%,#f0c58a 0 5px,#6b4522 6px 8px,transparent 9px),
+    radial-gradient(circle at 96.4% 50%,#f0c58a 0 5px,#6b4522 6px 8px,transparent 9px)}
+/* event horizon */
+.horizon{position:absolute;left:50%;top:50%;width:27%;aspect-ratio:1;transform:translate(-50%,-50%);border-radius:50%;pointer-events:none;z-index:3;
+  background:radial-gradient(circle,#000 0 62%,#0a0503 72%,transparent 74%);
+  display:grid;place-content:center;text-align:center;gap:4px}
+.horizon:before{content:"";position:absolute;inset:-16%;border-radius:50%;background:conic-gradient(from 0deg,rgba(255,138,43,0),rgba(255,184,107,.95) 18%,rgba(255,90,20,.2) 36%,rgba(255,138,43,0) 55%,rgba(255,200,140,.8) 76%,rgba(255,138,43,0));
+  -webkit-mask:radial-gradient(circle,transparent 0 56%,#000 58% 66%,transparent 70%);mask:radial-gradient(circle,transparent 0 56%,#000 58% 66%,transparent 70%);animation:ringSpin 14s linear infinite;filter:blur(.4px)}
+.horizon:after{content:"";position:absolute;inset:8%;border-radius:50%;box-shadow:0 0 0 1.5px rgba(255,200,140,.9),0 0 30px 6px rgba(255,138,43,.55),0 0 80px 20px rgba(255,110,30,.25)}
+.hz-k{position:relative;font-family:var(--font-display);font-weight:700;font-size:clamp(16px,2.2vw,30px);letter-spacing:.12em;color:#ffd9a8;text-shadow:0 0 18px rgba(255,138,43,.7)}
+.hz-s{position:relative;font-family:var(--font-mono);font-size:clamp(8px,1vw,11px);letter-spacing:.16em;text-transform:uppercase;color:rgba(255,214,160,.7)}
+/* notes stay upright as the board spins */
+#boardShell .world .note{min-height:0;overflow:hidden;container-type:inline-size}
+#boardShell .world .note .ntext{font-size:clamp(11px,7.2cqw,19px)}
+#boardShell .world .note .nbottom,#boardShell .world .note .ntop{font-size:clamp(7px,4cqw,10px)}
+.world .note{transform:rotate(calc(var(--rot,0deg) + var(--spin,0deg)));transition:transform .9s cubic-bezier(.2,.8,.2,1)}
+.board.dragging .world .note{transition:none}
+.world .note:hover{transform:rotate(var(--spin,0deg)) scale(1.06) translateY(-4px)}
+#boardShell .board .board-hint{left:50%;transform:translateX(-50%);bottom:4%;white-space:nowrap;z-index:4}
+@media (max-width:640px){
+  .orbit-stage{width:98vw}
+  .frame-ring text{font-size:17px}
+  #boardShell .board .board-hint{font-size:8.5px;bottom:3%}
+}
+@media (prefers-reduced-motion:reduce){.frame-ring svg,.horizon:before{animation:none}.world,.world .note{transition:none}}
+.zoom[hidden]{display:none!important}
+#boardShell .world .note{padding:calc(var(--nw,200px)*.15) calc(var(--nw,200px)*.08) calc(var(--nw,200px)*.07);gap:calc(var(--nw,200px)*.04)}
+#boardShell .world .note .pin{width:11%;height:11%;margin-left:-5.5%;top:-5%}
+#boardShell .world .note.tape::before{width:34%;margin-left:-17%;height:9%;top:-4%}
+#boardShell .world .note .ntext{font-size:clamp(9px,11.5cqw,20px);line-height:1.25}
+#boardShell .world .note.hello .ntext{font-size:clamp(10px,13cqw,24px)}
+#boardShell .world .note .nbottom,#boardShell .world .note .ntop{font-size:clamp(6px,6cqw,10px)}
+#boardShell .world .note .badge{font-size:clamp(6px,5.4cqw,9px);padding:2px 5px}
+#boardShell .world .note .reply{display:none}
+@media (max-width:640px){.orbit-stage{width:100vw}.frame-ring text{font-size:15px;letter-spacing:.22em}}
+.board-shell>.board-hint{position:static;transform:none;margin-top:22px;text-align:center;background:none;border:0;white-space:normal}
+@media (max-width:640px){.board-shell>.board-hint{font-size:9.5px;margin-top:16px}}
+#boardShell .board{touch-action:pan-y}
+
+/* Empty state: centered in the Mind's horizon circle */
+.wall-empty{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:6;display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;width:min(260px,70%);pointer-events:auto}
+.wall-empty[hidden]{display:none}
+.wall-empty b{font-family:var(--font-display);font-size:20px;color:var(--accent-2);letter-spacing:.02em}
+.wall-empty span{font-size:13px;color:var(--muted);line-height:1.4}
+.wall-empty .btn{margin-top:6px}
+/* empty state: sit on a dark disc so the center "THE MIND" label does not show through */
+.wall-empty{background:radial-gradient(closest-side,rgba(8,5,3,.96) 60%,rgba(8,5,3,.75) 85%,rgba(8,5,3,0));padding:34px 40px;width:min(340px,80%);border-radius:50%}

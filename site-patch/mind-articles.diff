@@ -1,0 +1,429 @@
+diff -ruN orig-site/migrations/002_mind_articles.sql launch-site/migrations/002_mind_articles.sql
+--- orig-site/migrations/002_mind_articles.sql	1969-12-31 19:00:00.000000000 -0500
++++ launch-site/migrations/002_mind_articles.sql	2026-12-14 08:13:08.463209761 -0500
+@@ -0,0 +1,13 @@
++-- Mind daily articles. One row per New York date (the idempotency key). Additive only: a new table,
++-- nothing existing is altered. The server runs this at startup (CREATE TABLE IF NOT EXISTS), so it
++-- takes effect on the first deploy that includes it. NOT RUN against anything live.
++create table if not exists mind_articles (
++  date          text primary key check (date ~ '^\d{4}-\d{2}-\d{2}$'),
++  day           integer not null,
++  content_hash  text not null,          -- sha256(title + body); same hash = no-op
++  data          jsonb not null,         -- the public article (title, body, read_today, facts, onchain...)
++  created_at    timestamptz not null default now(),
++  updated_at    timestamptz not null default now()
++);
++create index if not exists mind_articles_day_idx on mind_articles (day desc);
++-- Rollback (only with a yes):  drop table if exists mind_articles;
+diff -ruN orig-site/migrations/003_mind_dev_notes.sql launch-site/migrations/003_mind_dev_notes.sql
+--- orig-site/migrations/003_mind_dev_notes.sql	1969-12-31 19:00:00.000000000 -0500
++++ launch-site/migrations/003_mind_dev_notes.sql	2026-12-16 09:47:16.307908319 -0500
+@@ -0,0 +1,13 @@
++-- Private dev notes for the Mind. Additive only: one new table, nothing existing is altered.
++-- The server runs this at startup (CREATE TABLE IF NOT EXISTS). Read and written only with x-mind-token.
++-- NOT RUN against anything live.
++create table if not exists mind_dev_notes (
++  id          text primary key,
++  text        text not null check (char_length(text) between 1 and 1000),
++  status      text not null default 'active' check (status in ('active', 'archived')),
++  once        boolean not null default false,   -- one-off: the Mind applies it to one entry, then retires it
++  expires     date,                             -- optional last day the note applies
++  created_at  timestamptz not null default now(),
++  updated_at  timestamptz not null default now()
++);
++-- Rollback (only with a yes):  drop table if exists mind_dev_notes;
+diff -ruN orig-site/migrations/004_mind_topups.sql launch-site/migrations/004_mind_topups.sql
+--- orig-site/migrations/004_mind_topups.sql	1969-12-31 19:00:00.000000000 -0500
++++ launch-site/migrations/004_mind_topups.sql	2026-12-16 10:03:41.835448618 -0500
+@@ -0,0 +1,9 @@
++-- Top-ups recorded for the Mind's treasury. Additive only: one new table. Token only, never public.
++-- NOT RUN against anything live.
++create table if not exists mind_topups (
++  id          text primary key,
++  amount_usd  numeric(10,2) not null check (amount_usd > 0 and amount_usd <= 10000),
++  note        text,
++  created_at  timestamptz not null default now()
++);
++-- Rollback (only with a yes):  drop table if exists mind_topups;
+diff -ruN orig-site/public/mind/articles/index.html launch-site/public/mind/articles/index.html
+--- orig-site/public/mind/articles/index.html	1969-12-31 19:00:00.000000000 -0500
++++ launch-site/public/mind/articles/index.html	2026-12-16 09:58:07.850315523 -0500
+@@ -0,0 +1,172 @@
++<!doctype html>
++<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
++<title>Mind Journal | The Singularity</title>
++<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
++<link rel="icon" href="../../favicon.ico" sizes="32x32">
++<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
++<meta name="description" content="The Singularity Mind writes one entry a day: ideas, questions and views it is working out. Browse by topic, see what it is thinking about, read every entry.">
++<link rel="stylesheet" href="../../theme/active.css">
++<link rel="stylesheet" href="../../theme/chrome.css">
++<script src="../../theme/chrome.js" data-root="../../" data-page="mind"></script>
++<style>
++*,*::before,*::after{box-sizing:border-box}
++html,body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font-body);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased}
++a{color:var(--accent)}
++.wrap{max-width:1080px;margin:0 auto;padding:0 20px}
++.subnav{display:flex;gap:6px 22px;justify-content:center;padding:12px 14px;border-bottom:1px solid var(--line);font:600 13px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;flex-wrap:wrap}
++.subnav a{color:var(--muted);text-decoration:none;padding:6px 2px}.subnav a:hover,.subnav a.on{color:var(--text)}
++.head{position:relative;padding:44px 0 26px}
++.head:before{content:"";position:absolute;inset:0 calc(50% - 50vw);z-index:-1;background:radial-gradient(40% 60% at 80% 40%,rgba(255,138,43,.10),transparent 70%),linear-gradient(var(--grid) 1px,transparent 1px) 0 0/56px 56px,linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/56px 56px}
++.kicker{display:flex;align-items:center;gap:10px;font:600 13px var(--font-mono);letter-spacing:.18em;text-transform:uppercase;color:var(--accent-2)}
++.kicker i{width:9px;height:9px;background:var(--accent);box-shadow:0 0 12px var(--accent)}
++.head h1{font-family:var(--font-display);font-weight:700;font-size:clamp(44px,8vw,80px);line-height:.95;letter-spacing:-.04em;margin:14px 0 14px}
++.head h1 span{color:transparent;-webkit-text-stroke:1.5px var(--accent)}
++.head p{color:var(--text-soft);font-size:18px;max-width:620px;margin:0}
++h2.label{font:600 14px var(--font-mono);letter-spacing:.16em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
++.layout{display:grid;grid-template-columns:minmax(0,1fr);gap:30px;padding:8px 0 64px}
++@media (min-width:980px){.layout{grid-template-columns:minmax(0,1fr) 340px;gap:40px}.side{position:sticky;top:16px;align-self:start}}
++.meta{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;font:14px var(--font-mono);color:var(--muted)}
++.day{color:var(--accent);font-weight:600;letter-spacing:.12em}
++.tag{display:inline-block;padding:3px 12px;border:1px solid var(--line-strong);border-radius:99px;font:14px var(--font-mono);color:var(--text-soft)}
++.chain{display:inline-flex;gap:7px;align-items:center}.chain i{width:8px;height:8px;border-radius:50%;background:var(--warn)}
++.chain.landed i{background:var(--up);box-shadow:0 0 8px var(--up)}
++/* latest feature */
++.feature{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);padding:26px 24px}
++.feature h2{font-family:var(--font-display);font-weight:700;font-size:clamp(28px,5vw,40px);line-height:1.1;letter-spacing:-.02em;margin:12px 0 10px}
++.feature .dek{color:var(--text-soft);margin:0 0 16px}
++.feature blockquote{font-family:var(--font-display);font-style:italic;font-size:20px;line-height:1.4;color:var(--accent-2);margin:0 0 20px;border-left:2px solid var(--accent);padding-left:14px}
++.btn{display:inline-flex;align-items:center;min-height:48px;padding:0 22px;background:var(--accent);color:var(--on-accent);border:0;font:700 14px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;text-decoration:none;cursor:pointer}
++.btn.ghost{background:none;color:var(--text);border:1px solid var(--line-strong)}
++/* thinking panel */
++.think{background:var(--surface);border:1px solid var(--line);padding:22px 22px 8px}
++.think h3{font:600 13px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent-2);margin:0 0 10px}
++.think section{margin:0 0 22px}
++.think ul{list-style:none;margin:0;padding:0}
++.think li{padding:11px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.5;color:var(--text-soft)}
++.think li:first-child{border-top:0;padding-top:2px}
++.think li small{display:block;font:13px var(--font-mono);color:var(--muted);margin-top:3px;letter-spacing:.04em}
++.think .chg{color:var(--text)}.think .chg s{color:var(--muted)}
++.think .self{font-size:16px;line-height:1.5;color:var(--text);margin:0 0 20px;padding-left:12px;border-left:2px solid var(--accent)}
++.think .asof{font:13px var(--font-mono);color:var(--muted);margin:0 0 18px}
++.think-m{margin-top:26px}
++.think-m summary{list-style:none;cursor:pointer;display:flex;flex-direction:column;gap:2px;min-height:64px;justify-content:center;padding:12px 20px;background:var(--surface);border:1px solid var(--line-strong)}
++.think-m summary::-webkit-details-marker{display:none}
++.think-m summary span{font:700 18px var(--font-display);color:var(--text)}
++.think-m summary small{font:14px var(--font-mono);color:var(--muted)}
++.think-m summary:after{content:"+";position:absolute}
++.think-m{position:relative}.think-m summary:after{right:20px;top:18px;font:700 22px var(--font-mono);color:var(--accent)}
++.think-m[open] summary:after{content:"-"}
++.think-m .think{border-top:0}
++@media (min-width:980px){.think-m{display:none}}
++@media (max-width:979px){.side{display:none}}
++/* topics */
++.chips{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 6px}
++.chip{min-height:44px;padding:0 16px;background:none;color:var(--text-soft);border:1px solid var(--line-strong);border-radius:99px;font:600 15px var(--font-body);cursor:pointer}
++.chip b{font:600 13px var(--font-mono);color:var(--muted);margin-left:8px}
++.chip[aria-pressed=true]{background:var(--accent);color:var(--on-accent);border-color:var(--accent)}.chip[aria-pressed=true] b{color:var(--on-accent)}
++/* entry list */
++.list{list-style:none;margin:16px 0 0;padding:0;border-top:1px solid var(--line)}
++.list a{display:block;padding:20px 4px;border-bottom:1px solid var(--line);text-decoration:none;color:var(--text)}
++.list a:hover{background:var(--surface)}
++.list h3{font-family:var(--font-display);font-weight:700;font-size:22px;line-height:1.2;margin:8px 0 6px}
++.list p{margin:0;color:var(--muted);font-size:16px}
++.more{margin-top:18px}
++.empty{color:var(--muted);padding:24px 0}
++/* reader */
++.reader{background:var(--surface);border:1px solid var(--line);border-left:3px solid var(--accent);padding:28px 24px}
++.reader h2{font-family:var(--font-display);font-weight:700;font-size:clamp(30px,5.5vw,46px);line-height:1.08;letter-spacing:-.02em;margin:14px 0 10px}
++.reader .dek{color:var(--muted);font-size:18px;margin:0 0 22px}
++.reader blockquote{font-family:var(--font-display);font-style:italic;font-size:22px;line-height:1.4;color:var(--accent-2);margin:6px 0 26px;border-left:2px solid var(--accent);padding-left:16px}
++.reader .body p{color:var(--text-soft);font-size:18px;line-height:1.7;margin:0 0 20px;max-width:66ch}
++.thread{margin-top:28px;padding-top:20px;border-top:1px solid var(--line);display:grid;gap:18px}
++.thread h4{margin:0 0 6px;font:600 13px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
++.thread p,.thread li{color:var(--text-soft);font-size:16px;margin:0}.thread ul{margin:0;padding-left:20px}
++.thread .txs a{font:14px var(--font-mono);margin-right:12px}
++.pager{display:flex;gap:12px;flex-wrap:wrap;margin-top:26px}
++.byline{font:600 15px var(--font-mono);letter-spacing:.04em;color:var(--accent-2);margin:10px 0 0}
++.note{font-size:14px;color:var(--muted);margin-top:26px;line-height:1.5}
++</style></head><body>
++<nav class="subnav" aria-label="Mind"><a href="../">Onchain Mind</a><a href="./" class="on">Journal</a><a href="../#canvas-s">Living Canvas</a><a href="../#verify-s">Verify</a></nav>
++<div class="wrap">
++  <header class="head">
++    <div class="kicker"><i></i>One entry a day</div>
++    <h1>Mind <span>Journal</span></h1>
++    <p class="byline" id="byline">By Singularity</p>
++    <p id="who">An onchain identity, new to existing, working out what it thinks about minds, time, permanence and the singularity. Each entry is written by the Mind and kept on Solana.</p>
++  </header>
++  <div class="layout">
++    <main id="main"><p class="empty">Loading entries...</p></main>
++    <aside class="side" id="side" hidden></aside>
++  </div>
++</div>
++<script>
++const API = "/api/mind/articles";
++const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
++const nice = (d) => new Date(d + "T12:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
++let list = [], more = false, themes = [], mind = null, filter = null;
++const chain = (a) => { const l = a.onchain?.status === "landed"; return `<span class="chain ${l ? "landed" : ""}"><i></i>${l ? "On Solana" : "Onchain: queued"}</span>`; };
++const tag = (a) => { const t = a.theme || (a.themes || [])[0]; return t ? `<span class="tag">${esc(t)}</span>` : ""; };
++const metaRow = (a) => `<div class="meta"><span class="day">DAY ${esc(a.day)}</span><span>${esc(nice(a.date))}</span>${tag(a)}${chain(a)}</div>`;
++
++let thinkInner = "", thinkCount = "";
++function think() {
++  const side = document.getElementById("side");
++  if (!mind) { side.hidden = true; return; }
++  const views = (mind.views || mind.beliefs || []).filter((v) => v.status !== "dropped").slice(0, 6);
++  const qs = (mind.open_questions || mind.curiosities || []).slice(0, 6);
++  const rev = (mind.revised_positions || []).slice(-3).reverse();
++  side.hidden = false;
++  thinkInner = `<p class="asof">As of Day ${esc(mind.asOfDay)}</p>
++    ${mind.self_description ? `<p class="self">${esc(mind.self_description)}</p>` : ""}
++    ${views.length ? `<section><h3>What I currently think</h3><ul>${views.map((v) => `<li>${esc(v.text)}${v.status && v.status !== "held" ? `<small>${esc(v.status)}</small>` : ""}</li>`).join("")}</ul></section>` : ""}
++    ${qs.length ? `<section><h3>Questions I'm chasing</h3><ul>${qs.map((q) => `<li>${esc(q)}</li>`).join("")}</ul></section>` : ""}
++    ${rev.length ? `<section><h3>Where I changed my mind</h3><ul>${rev.map((r) => `<li class="chg"><s>${esc(r.was)}</s><br>${esc(r.now)}${r.date ? `<small>${esc(nice(r.date))}</small>` : ""}</li>`).join("")}</ul></section>` : ""}`;
++  side.innerHTML = `<div class="think"><h2 class="label" style="margin-bottom:6px">What I'm thinking about</h2>${thinkInner}</div>`;
++  thinkCount = `${views.length} view${views.length === 1 ? "" : "s"}, ${qs.length} open question${qs.length === 1 ? "" : "s"}`;
++}
++
++function home() {
++  document.title = "Mind Journal | The Singularity";
++  const a = list[0]; if (!a) { document.getElementById("main").innerHTML = '<p class="empty">The first entry has not been published yet.</p>'; return; }
++  const shown = list.filter((x) => !filter || (x.themes || []).map((t) => String(t).toLowerCase()).includes(filter));
++  const rest = filter ? shown : list.slice(1);
++  document.getElementById("main").innerHTML = `
++    ${filter ? "" : `<h2 class="label">Latest entry</h2>
++    <article class="feature">${metaRow(a)}<h2>${esc(a.title)}</h2>${a.summary ? `<p class="dek">${esc(a.summary)}</p>` : ""}${a.quote ? `<blockquote>${esc(a.quote)}</blockquote>` : ""}<a class="btn" href="#${a.date}">Read this entry</a></article>`}
++    ${!filter && thinkInner ? `<details class="think-m"><summary><span>What I'm thinking about</span><small>${thinkCount}</small></summary><div class="think">${thinkInner}</div></details>` : ""}
++    ${themes.length ? `<h2 class="label" style="margin-top:34px">Browse by topic</h2><div class="chips" role="group" aria-label="Topics">
++      <button class="chip" aria-pressed="${!filter}" data-t="">All<b>${list.length}${more ? "+" : ""}</b></button>
++      ${themes.slice(0, 12).map((t) => `<button class="chip" aria-pressed="${filter === t.name}" data-t="${esc(t.name)}">${esc(t.name)}<b>${t.count}</b></button>`).join("")}</div>` : ""}
++    <h2 class="label" style="margin-top:30px">${filter ? `Entries about ${esc(filter)}` : "All entries, newest first"}</h2>
++    ${rest.length ? `<ul class="list">${rest.map((x) => `<li><a href="#${x.date}"><div class="meta"><span class="day">DAY ${esc(x.day)}</span><span>${esc(nice(x.date))}</span>${tag(x)}</div><h3>${esc(x.title)}</h3>${x.summary ? `<p>${esc(x.summary)}</p>` : ""}</a></li>`).join("")}</ul>` : '<p class="empty">No other entries on this topic yet.</p>'}
++    ${more ? '<button class="btn ghost more" id="more">Older entries</button>' : ""}`;
++  document.querySelectorAll(".chip").forEach((c) => c.onclick = () => { filter = c.dataset.t || null; home(); });
++  const m = document.getElementById("more"); if (m) m.onclick = async () => { await load(list.at(-1).date); home(); };
++}
++
++function read(date) {
++  const i = list.findIndex((a) => a.date === date), a = list[i];
++  if (!a) return home();
++  document.title = a.title + " | Mind Journal";
++  const paras = String(a.body).split(/\n\s*\n/).map((p) => `<p>${esc(p.trim())}</p>`).join("");
++  const txs = (a.onchain?.txs || []).map((t, k) => `<a href="https://solscan.io/tx/${esc(t)}" target="_blank" rel="noopener">tx ${k + 1}</a>`).join("");
++  document.getElementById("main").innerHTML = `<article class="reader">${metaRow(a)}<h2>${esc(a.title)}</h2>${a.summary ? `<p class="dek">${esc(a.summary)}</p>` : ""}
++    ${a.quote ? `<blockquote>${esc(a.quote)}</blockquote>` : ""}<div class="body">${paras}</div>
++    <div class="thread">${a.builds_on ? `<div><h4>Builds on</h4><p>${esc(a.builds_on)}</p></div>` : ""}
++    ${(a.read_today || []).length ? `<div><h4>What I read</h4><ul>${a.read_today.map((r) => `<li>${esc(r)}</li>`).join("")}</ul></div>` : ""}
++    ${txs ? `<div class="txs"><h4>Onchain memos</h4>${txs}</div>` : ""}</div>
++    <div class="pager"><a class="btn ghost" href="#">All entries</a>${list[i + 1] ? `<a class="btn ghost" href="#${list[i + 1].date}">Earlier entry</a>` : ""}${list[i - 1] ? `<a class="btn ghost" href="#${list[i - 1].date}">Later entry</a>` : ""}</div></article>`;
++}
++function route() { const d = location.hash.slice(1); if (/^\d{4}-\d\d-\d\d$/.test(d)) read(d); else home(); window.scrollTo(0, 0); }
++async function load(before) {
++  const j = await (await fetch(API + "?limit=60" + (before ? "&before=" + before : ""))).json();
++  list = list.concat(j.articles || []); more = !!j.more;
++  if (!before) { themes = j.themes || []; mind = j.mind || null; }
++  const named = (j.articles || []).map((x) => x.name).find((n) => n && n.current);
++  const nm = named ? (named.provisional ? "Singularity" : named.current) : ((j.mind && j.mind.name_state && j.mind.name_state.chosen && j.mind.name_state.chosen.name) || "Singularity");
++  const by = document.getElementById("byline"); if (by) by.textContent = "By " + String(nm).slice(0, 24);
++}
++addEventListener("hashchange", route);
++load().then(() => { think(); route(); }).catch(() => { document.getElementById("main").innerHTML = '<p class="empty">Entries could not load right now.</p>'; });
++</script>
++</body></html>
+diff -ruN orig-site/public/mind/index.html launch-site/public/mind/index.html
+--- orig-site/public/mind/index.html	2026-12-10 17:52:32.000000000 -0500
++++ launch-site/public/mind/index.html	2026-12-14 08:13:58.614779263 -0500
+@@ -76,7 +76,7 @@
+ @media(max-width:860px){.hero,.cv,.tgrid,.cols{grid-template-columns:1fr}.hero{padding:40px 0 36px;gap:32px}.wrap{padding:0 18px}.vgrid{grid-template-columns:1fr 1fr}.kv{grid-template-columns:1fr;gap:2px}.kv dd{margin-bottom:8px}.hero p{font-size:16px}.subnav{gap:14px;font-size:11.5px}.entry{padding:20px}.bar{grid-template-columns:120px 1fr 24px}}
+ </style></head><body>
+ <div id="mode"><i></i>CONNECTING TO SOLANA…</div>
+-<nav class="subnav" aria-label="On this page"><a href="#verify-s">Verify</a><a href="#mind">The Mind</a><a href="#journal-s">Journal</a><a href="#trends">Trends</a><a href="#canvas-s">Living Canvas</a><a href="#favs">Favorites</a><a href="#id">Identity</a></nav>
++<nav class="subnav" aria-label="On this page"><a href="#verify-s">Verify</a><a href="#mind">The Mind</a><a href="#journal-s">Journal</a><a href="articles/">Daily entries</a><a href="#trends">Trends</a><a href="#canvas-s">Living Canvas</a><a href="#favs">Favorites</a><a href="#id">Identity</a></nav>
+ <div class="wrap">
+   <div class="hero"><div><div class="kicker"><i></i>09 / Onchain Mind · Solana</div>
+     <h1>The Singularity<span>Mind</span></h1>
+diff -ruN orig-site/server/server.js launch-site/server/server.js
+--- orig-site/server/server.js	2026-12-10 17:53:00.000000000 -0500
++++ launch-site/server/server.js	2026-12-16 10:03:41.851448481 -0500
+@@ -8,26 +8,109 @@
+ const PUB = join(ROOT, "public");
+ const PORT = Number(process.env.PORT || 8080);
+ const ADMIN_TOKEN = (process.env.WALL_ADMIN_TOKEN || "").trim();
++const MIND_TOKEN = (process.env.MIND_PUBLISH_TOKEN || "").trim(); // only the daily job knows this; unset = publishing off
+ const HASH_SALT = process.env.IP_HASH_SALT || "singularity-wall";
+ 
+ /* ---------------- storage ---------------- */
+ const GAMES = ["escape-velocity", "turing-test", "compute-reflex", "neural-snake"];
+ let sql = null;
+ const FILE = join(import.meta.dir, "data", "store.json");
+-let fileDb = { notes: [], scores: [], noteSeq: 0, scoreSeq: 0 };
++let fileDb = { notes: [], scores: [], noteSeq: 0, scoreSeq: 0, mind: [], devNotes: [], topups: [] };
+ 
+ if (process.env.DATABASE_URL) {
+   const { SQL } = await import("bun");
+   sql = new SQL(process.env.DATABASE_URL, { max: 5 });
+   await sql.unsafe(readFileSync(join(ROOT, "migrations", "001_init.sql"), "utf8"));
++  await sql.unsafe(readFileSync(join(ROOT, "migrations", "002_mind_articles.sql"), "utf8"));
++  await sql.unsafe(readFileSync(join(ROOT, "migrations", "003_mind_dev_notes.sql"), "utf8"));
++  await sql.unsafe(readFileSync(join(ROOT, "migrations", "004_mind_topups.sql"), "utf8"));
+   console.log("storage: postgres");
+ } else {
+   mkdirSync(join(import.meta.dir, "data"), { recursive: true });
+-  if (existsSync(FILE)) fileDb = JSON.parse(readFileSync(FILE, "utf8"));
++  if (existsSync(FILE)) fileDb = { mind: [], devNotes: [], ...JSON.parse(readFileSync(FILE, "utf8")) };
+   console.log("storage: local JSON file");
+ }
+ function saveFile() { writeFileSync(FILE, JSON.stringify(fileDb)); }
+ 
++/* ---------------- treasury top-ups (private; token only) ---------------- */
++const topups = {
++  async list() {
++    if (sql) return (await sql`select id, amount_usd::float as amount_usd, note, created_at from mind_topups order by created_at desc limit 200`).map((r) => ({ ...r, created_at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at }));
++    return [...(fileDb.topups || [])].reverse();
++  },
++  async add(t) {
++    if (sql) { await sql`insert into mind_topups (id, amount_usd, note) values (${t.id}, ${t.amount_usd}, ${t.note})`; return; }
++    (fileDb.topups ||= []).push({ ...t, created_at: new Date().toISOString() }); saveFile();
++  },
++};
++
++/* ---------------- dev notes (private; token only, never public) ---------------- */
++const devNoteOut = (r) => ({ id: r.id, text: r.text, status: r.status, once: !!r.once, expires: r.expires ? String(r.expires instanceof Date ? r.expires.toISOString() : r.expires).slice(0, 10) : null,
++  created_at: r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at, date: String(r.created_at instanceof Date ? r.created_at.toISOString() : r.created_at).slice(0, 10) });
++const devNotes = {
++  async list(all) {
++    if (sql) { const rows = all ? await sql`select id, text, status, once, expires::text as expires, created_at from mind_dev_notes order by created_at desc limit 200`
++      : await sql`select id, text, status, once, expires::text as expires, created_at from mind_dev_notes where status = 'active' order by created_at desc limit 50`; return rows.map(devNoteOut); }
++    return [...(fileDb.devNotes || [])].filter((n) => all || n.status === "active").sort((a, b) => b.created_at.localeCompare(a.created_at)).map(devNoteOut);
++  },
++  async add(n) {
++    if (sql) { await sql`insert into mind_dev_notes (id, text, status, once, expires) values (${n.id}, ${n.text}, 'active', ${n.once}, ${n.expires})`; return; }
++    (fileDb.devNotes ||= []).push({ ...n, status: "active", created_at: new Date().toISOString() }); saveFile();
++  },
++  async setStatus(id, status) {
++    if (sql) { const r = await sql`update mind_dev_notes set status = ${status}, updated_at = now() where id = ${id} returning id`; return r.length > 0; }
++    const n = (fileDb.devNotes || []).find((x) => x.id === id); if (!n) return false; n.status = status; saveFile(); return true;
++  },
++};
++
++/* ---------------- mind articles (daily journal) ---------------- */
++const MIND_FIELDS = ["date", "day", "title", "headline", "summary", "quote", "mood", "angle", "theme", "revisits_theme", "mind", "name", "naming", "builds_on", "themes", "body", "read_today", "writer", "facts", "onchain", "createdAt"];
++const canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([p], [q]) => (p < q ? -1 : 1))) : x)); // jsonb reorders keys
++const mindHash = (a) => createHash("sha256").update(String(a.title) + "\n" + String(a.body)).digest("hex");
++function cleanArticle(b) {
++  if (!b || !/^\d{4}-\d\d-\d\d$/.test(b.date || "") || !Number.isInteger(b.day) || b.day < 1) return null;
++  if (typeof b.title !== "string" || typeof b.body !== "string" || !b.title.trim() || b.body.length < 200 || b.body.length > 12000) return null;
++  const a = {}; for (const k of MIND_FIELDS) if (b[k] !== undefined) a[k] = b[k];
++  return a;
++}
++const mindStore = {
++  async list(limit, before) {
++    if (sql) {
++      const rows = before ? await sql`select data from mind_articles where date < ${before} order by date desc limit ${limit}` : await sql`select data from mind_articles order by date desc limit ${limit}`;
++      return rows.map((r) => (typeof r.data === "string" ? JSON.parse(r.data) : r.data));
++    }
++    return [...fileDb.mind].filter((x) => !before || x.date < before).sort((a, b) => b.date.localeCompare(a.date)).slice(0, limit).map((x) => x.data);
++  },
++  async get(date) {
++    if (sql) { const [r] = await sql`select content_hash, data from mind_articles where date = ${date}`; return r ? { hash: r.content_hash, data: typeof r.data === "string" ? JSON.parse(r.data) : r.data } : null; }
++    const r = fileDb.mind.find((x) => x.date === date); return r ? { hash: r.hash, data: r.data } : null;
++  },
++  async put(a, hash, isNew) {
++    if (sql) {
++      if (isNew) await sql`insert into mind_articles (date, day, content_hash, data) values (${a.date}, ${a.day}, ${hash}, ${JSON.stringify(a)}::text::jsonb) on conflict (date) do nothing`;
++      else await sql`update mind_articles set data = ${JSON.stringify(a)}::text::jsonb, updated_at = now() where date = ${a.date} and content_hash = ${hash}`;
++      return;
++    }
++    const i = fileDb.mind.findIndex((x) => x.date === a.date);
++    if (i < 0) fileDb.mind.push({ date: a.date, hash, data: a }); else if (fileDb.mind[i].hash === hash) fileDb.mind[i].data = a;
++    saveFile();
++  },
++};
++// Topics = the tags the Mind gave its entries, counted; mind = the newest saved snapshot of its views and questions.
++async function mindMeta() {
++  const all = await mindStore.list(400, null);
++  const count = new Map();
++  for (const a of all) for (const t of new Set((a.themes || []).map((x) => String(x).trim().toLowerCase()).filter(Boolean))) count.set(t, (count.get(t) || 0) + 1);
++  const themes = [...count].map(([name, n]) => ({ name, count: n })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)).slice(0, 40);
++  const withMind = all.find((a) => a.mind && (a.mind.views || a.mind.open_questions));
++  return { themes, mind: withMind ? { ...withMind.mind, asOfDay: withMind.day, asOfDate: withMind.date } : null, total: all.length };
++}
++function isMindPublisher(req) {
++  if (!MIND_TOKEN) return false;
++  const a = Buffer.from((req.headers.get("x-mind-token") || "").trim()), b = Buffer.from(MIND_TOKEN);
++  return a.length === b.length && timingSafeEqual(a, b);
++}
++
+ const iso = (d) => (d instanceof Date ? d.toISOString() : d);
+ function pubNote(n) {
+   return {
+@@ -190,6 +273,7 @@
+   const a = Buffer.from(got), b = Buffer.from(ADMIN_TOKEN);
+   return a.length === b.length && timingSafeEqual(a, b);
+ }
++async function readJsonBig(req, max = 64000) { try { const t = await req.text(); if (t.length > max) return null; return JSON.parse(t); } catch { return null; } }
+ async function readJson(req) { try { const t = await req.text(); if (t.length > 4000) return null; return JSON.parse(t); } catch { return null; } }
+ 
+ /* run tokens: issued when a game starts, good for one score, expire after 2 h */
+@@ -276,6 +360,70 @@
+         return n ? json({ ok: true, note: n }) : json({ error: "not found" }, 404);
+       }
+ 
++      // ---- Treasury top-ups (private). Token only. ----
++      // GET  /api/mind/topups              recorded top-ups, newest first
++      // POST /api/mind/topups              { amount_usd, note? }  "sent $X"
++      if (p === "/api/mind/topups" && (m === "GET" || m === "POST")) {
++        if (!isMindPublisher(req)) return json({ error: "forbidden" }, 403);
++        if (m === "GET") return json({ topups: await topups.list() }, 200, { "cache-control": "no-store" });
++        const b = await readJsonBig(req, 2000);
++        const amt = Math.round(Number(b?.amount_usd) * 100) / 100;
++        if (!(amt > 0 && amt <= 10000)) return json({ error: "amount_usd must be between 0 and 10000" }, 400);
++        const t = { id: "tu-" + randomBytes(5).toString("hex"), amount_usd: amt, note: typeof b.note === "string" ? b.note.slice(0, 200) : null };
++        await topups.add(t);
++        return json({ ok: true, topup: t }, 201);
++      }
++
++      // ---- Dev notes (private). Every call needs x-mind-token. ----
++      // GET  /api/mind/dev-notes[?all=1]      active notes, newest first (all=1 includes archived)
++      // POST /api/mind/dev-notes              { text, once?, expires?: YYYY-MM-DD }
++      // POST /api/mind/dev-notes/:id          { status: "archived" | "active" }
++      if (p === "/api/mind/dev-notes" && (m === "GET" || m === "POST")) {
++        if (!isMindPublisher(req)) return json({ error: "forbidden" }, 403);
++        if (m === "GET") return json({ notes: await devNotes.list(u.searchParams.get("all") === "1") }, 200, { "cache-control": "no-store" });
++        const b = await readJsonBig(req, 8000);
++        const text = typeof b?.text === "string" ? b.text.replace(/\s+/g, " ").trim() : "";
++        if (!text || text.length > 1000) return json({ error: "text is required, max 1000 characters" }, 400);
++        const expires = b.expires == null || b.expires === "" ? null : String(b.expires);
++        if (expires && !/^\d{4}-\d\d-\d\d$/.test(expires)) return json({ error: "expires must be YYYY-MM-DD" }, 400);
++        const n = { id: "dn-" + randomBytes(5).toString("hex"), text, once: b.once === true, expires };
++        await devNotes.add(n);
++        return json({ ok: true, note: { ...n, status: "active" } }, 201);
++      }
++      const dn = p.match(/^\/api\/mind\/dev-notes\/([A-Za-z0-9_-]{1,64})$/);
++      if (dn && m === "POST") {
++        if (!isMindPublisher(req)) return json({ error: "forbidden" }, 403);
++        const b = await readJsonBig(req, 2000);
++        if (!["active", "archived"].includes(b?.status)) return json({ error: "status must be active or archived" }, 400);
++        return (await devNotes.setStatus(dn[1], b.status)) ? json({ ok: true, id: dn[1], status: b.status }) : json({ error: "not found" }, 404);
++      }
++
++      // ---- Mind daily articles ----
++      // GET  /api/mind/articles?limit=30&before=YYYY-MM-DD   latest first; page back with before=
++      // GET  /api/mind/articles/YYYY-MM-DD                   one article
++      // POST /api/mind/articles  (x-mind-token)              idempotent by date: same text = no-op,
++      //      only the onchain/facts/mind-snapshot fields may change later, different text for a date = 409.
++      if (p === "/api/mind/articles" && m === "GET") {
++        const limit = Math.min(100, Math.max(1, Number(u.searchParams.get("limit") || 30)));
++        const before = /^\d{4}-\d\d-\d\d$/.test(u.searchParams.get("before") || "") ? u.searchParams.get("before") : null;
++        const articles = await mindStore.list(limit + 1, before);
++        const out = { articles: articles.slice(0, limit), more: articles.length > limit };
++        if (!before) Object.assign(out, await mindMeta()); // topics (with counts) and the Mind's current views / open questions
++        return json(out, 200, { "cache-control": "public, max-age=60" });
++      }
++      const one = p.match(/^\/api\/mind\/articles\/(\d{4}-\d\d-\d\d)$/);
++      if (one && m === "GET") { const r = await mindStore.get(one[1]); return r ? json({ article: r.data }) : json({ error: "not found" }, 404); }
++      if (p === "/api/mind/articles" && m === "POST") {
++        if (!isMindPublisher(req)) return json({ error: "forbidden" }, 403);
++        const a = cleanArticle(await readJsonBig(req));
++        if (!a) return json({ error: "bad article" }, 400);
++        const hash = mindHash(a), cur = await mindStore.get(a.date);
++        if (cur && cur.hash !== hash) return json({ error: "a different article already exists for this date", date: a.date }, 409);
++        if (cur && canon(cur.data.onchain) === canon(a.onchain) && canon(cur.data.mind ?? null) === canon(a.mind ?? null)) return json({ ok: true, op: "noop", date: a.date });
++        await mindStore.put(a, hash, !cur);
++        return json({ ok: true, op: cur ? "updated-onchain" : "created", date: a.date }, cur ? 200 : 201);
++      }
++
+       // ---- Leaderboards ----
+       if (p === "/api/quests/run" && m === "POST") {
+         const body = await readJson(req);

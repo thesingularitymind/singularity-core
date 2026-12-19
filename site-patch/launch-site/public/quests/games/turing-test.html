@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Turing Test | Side Quests Arcade | The Singularity</title>
+<link rel="icon" href="../../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../../favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="../../apple-touch-icon.png">
+<link rel="stylesheet" href="../../theme/active.css">
+<link rel="stylesheet" href="../assets/shell.css">
+<link rel="stylesheet" href="../assets/arcade.css">
+<link rel="stylesheet" href="../assets/games.css">
+
+<link rel="stylesheet" href="../../theme/chrome.css">
+<script src="../../theme/chrome.js" data-root="../../" data-page="quests"></script>
+</head>
+<body>
+<div class="ambient"></div>
+<nav class="nav">
+  <a class="brand" href="../../">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><defs><linearGradient id="mg" x1="0" y1="1" x2="1" y2="0"><stop offset="0" style="stop-color:var(--accent)"/><stop offset=".6" style="stop-color:color-mix(in srgb,var(--accent) 45%,var(--accent-2))"/><stop offset="1" style="stop-color:var(--accent-2)"/></linearGradient></defs>
+      <circle cx="20" cy="20" r="13" fill="none" stroke="url(#mg)" stroke-width="2.2"/>
+      <circle cx="20" cy="20" r="8.5" style="fill:var(--bg);stroke:var(--line-strong)" stroke-width=".8"/>
+      <line x1="2" y1="30" x2="38" y2="10" style="stroke:var(--accent-2)" stroke-width="1.4" stroke-linecap="round"/></svg>
+    THE SINGULARITY
+  </a>
+  <div class="navlinks" id="navlinks">
+    <a href="../../curve/">Curve</a><a href="../../jobs/">Jobs</a><a href="../../snn/">SNN</a><a href="../../bubble/">Bubble Watch</a><a href="../../canvas/">Canvas</a><a href="../../wall/">Wall</a><a href="../" class="on">Arcade</a><a href="../../orbital/">Orbital</a>
+  </div>
+  <button class="menubtn" aria-expanded="false" aria-controls="navlinks">Menu</button>
+  <a class="navcta" href="../../">Home</a>
+</nav>
+<main class="wrap game-page">
+  <div class="game-top">
+    <div>
+      <a class="back" href="../">&larr; Arcade</a>
+      <div class="game-title"><h1>Turing Test</h1><span class="chip chip-accent">Cabinet 02</span></div>
+      <p class="game-tag">Human or AI? Ten quotes, one call each.</p>
+    </div>
+    <div class="game-tools">
+      <button class="btn btn-ghost btn-sm" id="soundBtn" aria-pressed="false">Sound off</button>
+    </div>
+  </div>
+
+  <div class="game-layout">
+    <div class="stage" id="stage">
+      <canvas id="cv" aria-label="Turing Test game"></canvas>
+      
+      <div class="tt" id="tt">
+        <div class="tt-progress" id="ttProg"></div>
+        <div class="tt-quote" id="ttQuote"><span class="mark">&ldquo;</span><blockquote id="ttText"></blockquote>
+          <div class="tt-reveal" id="ttReveal"></div></div>
+        <div class="tt-timer"><i id="ttTimer"></i></div>
+        <div class="tt-choices">
+          <button data-kind="human" id="btnHuman">Human<small>&larr; key</small></button>
+          <button data-kind="ai" id="btnAI">AI<small>&rarr; key</small></button>
+        </div>
+      </div>
+      <div class="scan"></div>
+      <div class="hud"><div><small>Score</small><span id="hudScore">0</span></div><div id="hudRight" style="text-align:right"><small>Round</small>0</div></div>
+
+      <div class="overlay" id="ovStart">
+        <div class="card">
+          <div class="k">Cabinet 02</div>
+          <h2>Turing Test</h2>
+          <p>Read the quote and choose Human or AI. Correct answers score 100 plus a speed bonus and a streak bonus. The source is revealed after every answer.</p>
+          <div class="keys"><span class="kbd">&larr; Human</span><span class="kbd">AI &rarr;</span><span class="kbd">Tap buttons</span></div>
+          <div class="actions"><button class="btn btn-primary" id="btnStart">Start</button></div>
+        </div>
+      </div>
+
+      <div class="overlay" id="ovPause" hidden>
+        <div class="card"><div class="k">Paused</div><h2>Holding orbit</h2>
+          <div class="actions"><button class="btn btn-primary" id="btnResume">Resume</button></div></div>
+      </div>
+
+      <div class="overlay" id="ovOver" hidden>
+        <div class="card">
+          <div class="k">Run over</div>
+          <div class="big-score" id="finalScore">0</div>
+          <p id="finalDetail">Score</p>
+          <form class="nameform" id="nameForm" autocomplete="off">
+            <input id="handleInput" maxlength="16" placeholder="Your handle" aria-label="Your handle">
+            <button class="btn btn-accent" type="submit">Save</button>
+          </form>
+          <div class="formmsg" id="formMsg"></div>
+          <div class="actions"><button class="btn btn-ghost" id="btnAgain">Play again</button><a class="btn btn-ghost" href="../">Arcade</a></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="side">
+      <div class="panel mini-lb">
+        <div class="ph"><h3>Leaderboard</h3><span class="chip">Live</span></div>
+        <table class="lb-table"><thead><tr><th>Rank</th><th>Handle</th><th class="score">Score</th></tr></thead><tbody id="miniBody"></tbody></table>
+        <div class="lb-note" data-lb-note>Best score per handle, saved on the server.</div>
+      </div>
+      <div class="panel">
+        <div class="ph"><h3>How to play</h3><span class="chip">Your best <b id="yourBest" style="color:var(--accent-2)">0</b></span></div>
+        <div class="pb">Read the quote and choose Human or AI. Correct answers score 100 plus a speed bonus and a streak bonus. The source is revealed after every answer.<div class="keys" style="justify-content:flex-start"><span class="kbd">&larr; Human</span><span class="kbd">AI &rarr;</span><span class="kbd">Tap buttons</span></div></div>
+      </div>
+    </aside>
+  </div>
+</main>
+<footer class="site">
+  <div class="wrap">
+    <div class="big">THE<br>SINGULARITY</div>
+    <div class="foot-meta">
+      <span>singularityonsol.com</span>
+      <span>Built with Grok. Not affiliated with or endorsed by xAI.</span>
+      <span>&copy; 2026</span>
+    </div>
+  </div>
+</footer>
+<script src="../assets/core.js"></script>
+<script src="turing-quotes.js"></script>
+<script src="../assets/game-shell.js"></script>
+<script src="turing-test.js"></script>
+</body>
+</html>

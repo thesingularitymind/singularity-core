@@ -1,0 +1,74 @@
+/* Final home: Ember Orbit dock. All colors, fonts and glows come from theme-ember-orbit.css. */
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:var(--font-body);-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit;text-decoration:none}
+img{display:block;max-width:100%}
+button{font:inherit}
+
+.top{position:absolute;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:22px 40px;pointer-events:none}
+.top > *{pointer-events:auto}
+.logo{display:inline-flex;align-items:center;gap:12px;font-family:var(--font-display);font-weight:700;letter-spacing:.18em;font-size:14px}
+.logo svg{width:28px;height:28px;flex:none}
+.chip{display:inline-flex;align-items:baseline;gap:10px;padding:8px 14px;border:1px solid var(--line-strong);background:var(--hud-glass);backdrop-filter:blur(12px);font-family:var(--font-mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}
+.chip b{color:var(--accent-2);font-weight:600;letter-spacing:.08em}
+.chip i{width:6px;height:6px;border-radius:50%;background:var(--accent);box-shadow:0 0 8px var(--accent);display:inline-block;margin-right:2px;animation:pulse 2.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.35}}
+
+.hero{position:relative;min-height:100svh;height:100svh;overflow:hidden}
+.hero .bh{position:absolute;inset:0;width:100%;height:100%}
+.grid-bg{position:absolute;inset:0;pointer-events:none;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:80px 80px;opacity:.9}
+.vig{position:absolute;inset:0;pointer-events:none;background:
+  linear-gradient(180deg,rgba(5,3,2,.82) 0%,rgba(5,3,2,.2) 22%,rgba(5,3,2,0) 40%),
+  linear-gradient(0deg,rgba(5,3,2,.96) 0%,rgba(5,3,2,.7) 18%,rgba(5,3,2,0) 38%)}
+
+.copy{position:absolute;left:0;right:0;top:96px;z-index:6;text-align:center;padding:0 40px}
+.copy h1{font-family:var(--font-display);font-weight:700;font-size:clamp(40px,6vw,86px);line-height:.9;letter-spacing:-.02em;text-transform:uppercase;margin:0;text-shadow:0 8px 40px rgba(5,3,2,.85)}
+.copy h1 span{display:block}
+.copy h1 .hot{background:linear-gradient(180deg,#FFF8EC 0%,#FFD39A 40%,#FF8A2B 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 30px rgba(255,138,43,.35))}
+.copy .sub{display:none}
+
+/* Dock */
+.dock-wrap{position:absolute;left:0;right:0;bottom:28px;z-index:10;padding:0 24px 0}
+.dock-kicker{display:none}
+.dock{display:flex;justify-content:center;align-items:flex-end;gap:12px;transform-origin:50% 100%}
+.ditem{position:relative;width:142px;flex:0 0 142px;transform-origin:50% 100%;transition:transform .28s var(--ease);z-index:1}
+.ditem .thumb{display:block;height:104px;border:1px solid var(--line-strong);background:#050302;overflow:hidden;position:relative;transition:border-color .28s,box-shadow .28s}
+.ditem .thumb img{width:100%;height:100%;object-fit:cover;object-position:top center;filter:saturate(.88) sepia(.12);transition:transform .5s var(--ease)}
+.ditem .thumb:before,.ditem .thumb:after{content:"";position:absolute;width:12px;height:12px;border:1px solid var(--accent);z-index:2;opacity:.0;transition:.28s}
+.ditem .thumb:before{left:-1px;top:-1px;border-right:0;border-bottom:0}
+.ditem .thumb:after{right:-1px;bottom:-1px;border-left:0;border-top:0}
+.ditem .cap{display:block;margin-top:10px;text-align:center;font-family:var(--font-mono);font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:var(--text-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transform-origin:50% 0;transition:transform .28s var(--ease),color .28s}
+.ditem .cap b{font-weight:500}
+.ditem .cap i{position:absolute;right:7px;left:auto;top:7px;z-index:2;font-style:normal;color:var(--accent-2);letter-spacing:.14em;font-size:10px;padding:3px 6px;background:rgba(5,3,2,.72);border:1px solid var(--line-strong)}
+
+@media (hover:hover){
+  .ditem:hover{transform:scale(1.52) translateY(-6px);z-index:5}
+  .ditem:hover .thumb{border-color:var(--accent);box-shadow:0 0 50px rgba(255,138,43,.55),var(--shadow)}
+  .ditem:hover .thumb:before,.ditem:hover .thumb:after{opacity:1}
+  .ditem:hover .cap{color:var(--text);transform:scale(0.66)}
+  .ditem.near{transform:scale(1.16) translateY(-3px);z-index:3}
+  .ditem.near .cap{transform:scale(0.86)}
+  .ditem.near .thumb{box-shadow:0 0 24px rgba(255,138,43,.22)}
+}
+
+.legal{margin-top:16px;text-align:center;font-family:var(--font-mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint)}
+
+@media (max-width:900px){
+  .top{padding:16px 18px}
+  .logo span{letter-spacing:.14em;font-size:12px}
+  .chip{padding:6px 10px;font-size:10px}
+  .chip .hide{display:none}
+  .copy{top:88px;padding:0 20px}
+  .copy h1{font-size:40px}
+  .copy .sub{font-size:15px;margin-top:16px}
+  .dock-wrap{bottom:18px;padding:0 0 0}
+  .dock{justify-content:flex-start;gap:12px;padding:8px 18px 6px;overflow-x:auto;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  .dock::-webkit-scrollbar{display:none}
+  .ditem,.ditem:hover,.ditem.near{width:132px;flex-basis:132px;transform:none;transition:none}
+  .ditem .thumb,.ditem:hover .thumb,.ditem.near .thumb{height:88px;box-shadow:none}
+  .ditem{scroll-snap-align:center}
+  .legal{padding:0 18px}
+}
+@media (prefers-reduced-motion:reduce){
+  .ditem,.ditem .thumb,.chip i{transition:none;animation:none}
+}

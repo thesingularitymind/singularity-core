@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Singularity News Network | THE SINGULARITY</title>
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="icon" href="../favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<meta name="description" content="The Singularity News Network: real stories from real outlets, today first, with the outlet's own photo where it published one.">
+<link rel="stylesheet" href="../theme/active.css">
+<link rel="stylesheet" href="snn2.css">
+<link rel="stylesheet" href="../theme/chrome.css">
+<script src="../theme/chrome.js" data-root="../" data-page="snn"></script>
+</head>
+<body class="snn">
+<div class="ticker" aria-label="Headline ticker">
+  <div class="ticker-label"><i class="dot"></i>Live wire</div>
+  <div class="ticker-view"><div class="ticker-track" id="ticker"></div></div>
+</div>
+
+<a class="breaking" id="breaking" href="#" target="_blank" rel="noopener" hidden>
+  <span class="breaking-tag" id="breakingTag">BREAKING</span>
+  <span class="breaking-link" id="breakingLink"></span>
+  <span class="breaking-meta" id="breakingMeta"></span>
+</a>
+
+<section class="air" id="leadRow">
+  <a class="lead" id="lead" href="#" target="_blank" rel="noopener"></a>
+  <div class="bug" aria-hidden="true"><span class="snn-mark">S<span>N</span>N</span><span class="bug-name">Singularity<br>News Network</span></div>
+  <div class="tally"><i></i><span id="onAir">On air</span></div>
+</section>
+
+<div class="tuner" id="tuner">
+  <div class="tuner-in">
+    <div class="band" id="channels" role="tablist" aria-label="Channels"><span class="needle" id="needle" aria-hidden="true"></span></div>
+    <label class="snn-search"><span class="sr-only">Search stories</span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5L18 18" stroke="currentColor" stroke-width="1.6"/></svg><input id="snnSearch" type="search" placeholder="Tune by keyword" autocomplete="off"><button type="button" id="snnSearchClear" aria-label="Clear search" hidden>&times;</button></label>
+  </div>
+</div>
+
+<main>
+  <section class="today" id="todayBlock">
+    <div class="sec-h wrapx">
+      <h2><span>Today</span> <em id="todayTitle"></em></h2>
+      <div class="strip-ctl"><span class="count" id="todayCount"></span><button type="button" id="stripPrev" aria-label="Scroll back">&larr;</button><button type="button" id="stripNext" aria-label="Scroll forward">&rarr;</button></div>
+    </div>
+    <div class="strip" id="todayGrid" tabindex="0" aria-label="Today's stories"></div>
+    <div class="wrapx"><button class="more" id="todayMore" type="button" hidden>More from today</button></div>
+  </section>
+
+  <section class="brief wrapx" id="brief">
+    <div class="brief-k"><b>Daily brief</b><span class="pill">Latest 5</span></div>
+    <p class="brief-note">Today's 5 newest stories, picked by time. Each one links to its outlet. <span id="briefDate"></span></p>
+    <ol class="brief-list" id="briefList"></ol>
+  </section>
+
+  <section class="archive wrapx" id="earlierBlock">
+    <div class="sec-h"><h2><span>The archive</span> <em>Earlier this week</em></h2><span class="count" id="earlierCount"></span></div>
+    <div class="list" id="earlierList"></div>
+    <button class="more" id="earlierMore" type="button" hidden>Show more</button>
+  </section>
+
+  <section class="sources wrapx" id="sources"></section>
+  <p class="honest wrapx">Every headline is a real article at a real outlet and opens where it was published. Photos come from the outlet when it published one. Nothing here is invented.</p>
+</main>
+
+<div class="peek" id="peek" aria-hidden="true"><img alt=""></div>
+<canvas class="static" id="static" aria-hidden="true"></canvas>
+<footer class="footer"><div class="footer-built">Built with Grok. Not affiliated with or endorsed by xAI.</div></footer>
+
+<script src="data/snn-data.js"></script>
+<script src="snn2.js"></script>
+</body>
+</html>

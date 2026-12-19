@@ -1,0 +1,490 @@
+[
+ {
+  "date": "1958-05",
+  "category": "origins",
+  "title": "An early use of the word",
+  "text": "In a memoir of John von Neumann, Stanislaw Ulam wrote that one conversation centered on accelerating technology seeming to approach some essential singularity in the history of the race, beyond which human affairs as we know them could not continue.",
+  "source": "AMS Bulletin, May 1958",
+  "url": "https://www.ams.org/journals/bull/1958-64-03/S0002-9904-1958-10189-5/S0002-9904-1958-10189-5.pdf",
+  "mind": true
+ },
+ {
+  "date": "1965",
+  "category": "origins",
+  "title": "The intelligence explosion",
+  "text": "I.J. Good described an ultraintelligent machine that could design even better machines, leaving human intelligence far behind.",
+  "source": "Advances in Computers, Vol. 6",
+  "url": "https://doi.org/10.1016/s0065-2458(08)60418-0",
+  "mind": true
+ },
+ {
+  "date": "1983-01",
+  "category": "origins",
+  "title": "Vinge's First Word in Omni",
+  "text": "In his Omni column First Word, Vernor Vinge wrote that creating intelligences greater than our own would bring human history to a kind of singularity.",
+  "source": "Vinge's own bibliography, SDSU",
+  "url": "https://edoras.sdsu.edu/~vinge/misc/"
+ },
+ {
+  "date": "1993-03-30",
+  "category": "origins",
+  "title": "Vinge names the event",
+  "text": "At NASA's VISION-21 symposium, Vernor Vinge presented The Coming Technological Singularity. He argued that greater-than-human intelligence would arrive within thirty years, and that the human era would end shortly after.",
+  "source": "NASA Technical Reports Server",
+  "url": "https://ntrs.nasa.gov/citations/19940022856",
+  "mind": true
+ },
+ {
+  "date": "1997-05-11",
+  "category": "milestones",
+  "title": "Deep Blue beats Kasparov",
+  "text": "IBM's Deep Blue became the first computer to defeat a reigning world chess champion in a match under standard tournament time controls.",
+  "source": "IBM",
+  "url": "https://www.ibm.com/history/deep-blue",
+  "mind": true
+ },
+ {
+  "date": "2005-09-22",
+  "category": "origins",
+  "title": "The Singularity Is Near",
+  "text": "Ray Kurzweil published The Singularity Is Near, a widely read argument that accelerating computation would lead to a technological singularity.",
+  "source": "singularity.com",
+  "url": "https://singularity.com/aboutthebook.html",
+  "mind": true
+ },
+ {
+  "date": "2011-02",
+  "category": "milestones",
+  "title": "Watson wins Jeopardy!",
+  "text": "IBM's Watson beat Jeopardy! champions Ken Jennings and Brad Rutter in a televised two-game match.",
+  "source": "IBM",
+  "url": "https://www.ibm.com/history/watson-jeopardy"
+ },
+ {
+  "date": "2012",
+  "category": "milestones",
+  "title": "AlexNet and the deep learning era",
+  "text": "AlexNet won the ImageNet image classification contest by a wide margin, helping launch the deep learning era.",
+  "source": "IEEE Spectrum",
+  "url": "https://spectrum.ieee.org/alexnet-source-code"
+ },
+ {
+  "date": "2016-03-15",
+  "category": "milestones",
+  "title": "AlphaGo beats Lee Sedol",
+  "text": "In a five-game match in Seoul, from March 9 to March 15, DeepMind's AlphaGo beat Lee Sedol, one of the strongest Go players in the world.",
+  "source": "Google / DeepMind",
+  "url": "https://blog.google/innovation-and-ai/products/alphagos-ultimate-challenge/",
+  "mind": true
+ },
+ {
+  "date": "2017-06-12",
+  "category": "models",
+  "title": "The Transformer",
+  "text": "Google researchers posted Attention Is All You Need, introducing the Transformer architecture that later large language models are built on.",
+  "source": "arXiv:1706.03762",
+  "url": "https://arxiv.org/abs/1706.03762",
+  "mind": true
+ },
+ {
+  "date": "2017-10-18",
+  "category": "milestones",
+  "title": "AlphaGo Zero learns from scratch",
+  "text": "DeepMind's AlphaGo Zero learned Go purely by playing against itself, with no human games, and beat the version that had defeated Lee Sedol.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/alphago-zero-starting-from-scratch/"
+ },
+ {
+  "date": "2019-02",
+  "category": "models",
+  "title": "GPT-2",
+  "text": "OpenAI announced GPT-2 but first held back the full model, citing concerns about misuse such as fake news.",
+  "source": "TechCrunch",
+  "url": "https://techcrunch.com/2019/02/17/openai-text-generator-dangerous/"
+ },
+ {
+  "date": "2019-04-13",
+  "category": "milestones",
+  "title": "OpenAI Five beats the Dota 2 world champions",
+  "text": "OpenAI Five defeated OG, the reigning Dota 2 world champions, 2 to 0 in a live showmatch.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/openai-five-defeats-dota-2-world-champions/"
+ },
+ {
+  "date": "2020-06-11",
+  "category": "models",
+  "title": "GPT-3",
+  "text": "OpenAI opened a commercial API for GPT-3, a large language model that could write fluent text from a prompt.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/openai-api/",
+  "mind": true
+ },
+ {
+  "date": "2020-10-08",
+  "category": "autonomy",
+  "title": "Waymo opens fully driverless rides",
+  "text": "Waymo opened its fully driverless ride service, with no safety driver, to the public in the Phoenix area.",
+  "source": "Waymo",
+  "url": "https://waymo.com/blog/2020/10/waymo-is-opening-its-fully-driverless-service-in-phoenix/"
+ },
+ {
+  "date": "2020-11-30",
+  "category": "science",
+  "title": "AlphaFold",
+  "text": "DeepMind's AlphaFold was recognized at CASP14 as a solution to the 50-year protein-folding problem: predicting a protein's 3D shape from its amino acid sequence.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/alphafold-a-solution-to-a-50-year-old-grand-challenge-in-biology/",
+  "mind": true
+ },
+ {
+  "date": "2022-04-06",
+  "category": "models",
+  "title": "DALL-E 2",
+  "text": "OpenAI announced DALL-E 2, which creates realistic images and art from a natural language description.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/dall-e-2/"
+ },
+ {
+  "date": "2022-08-22",
+  "category": "origins",
+  "title": "A prediction, posted",
+  "text": "Toly wrote that the singularity is going to live on chain, feed us tokens in exchange for liveness, and that we will be as aware of it as ants are of the ant hill.",
+  "quote": "The singularity is going to live on chain. It's going to feed us tokens in exchange for liveness, and we will be as aware of it as ants are of the ant hill.",
+  "by": "Toly",
+  "source": "original post",
+  "url": "https://x.com/toly/status/1561741636970786816",
+  "mind": true
+ },
+ {
+  "date": "2022-11-30",
+  "category": "models",
+  "title": "ChatGPT",
+  "text": "OpenAI released ChatGPT as a free research preview. Conversational AI reached a mass audience almost overnight.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/chatgpt/",
+  "mind": true
+ },
+ {
+  "date": "2023-03-14",
+  "category": "models",
+  "title": "GPT-4",
+  "text": "OpenAI released GPT-4, a more capable model for writing, reasoning, and images, first in ChatGPT Plus and through an API.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/gpt-4-research/",
+  "mind": true
+ },
+ {
+  "date": "2023-10-13",
+  "category": "flying",
+  "title": "EHang gets a type certificate for a passenger eVTOL",
+  "text": "China's aviation regulator issued a type certificate for EHang's EH216-S, a passenger-carrying pilotless eVTOL aircraft.",
+  "source": "CNBC",
+  "url": "https://www.cnbc.com/2023/10/13/china-lets-ehang-operate-fully-autonomous-passenger-carrying-air-taxis.html"
+ },
+ {
+  "date": "2023-11-29",
+  "category": "science",
+  "title": "GNoME finds millions of new materials",
+  "text": "DeepMind's GNoME system discovered 2.2 million crystal structures predicted to be stable, greatly expanding the known stable materials.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/millions-of-new-materials-discovered-with-deep-learning/"
+ },
+ {
+  "date": "2023-12-06",
+  "category": "models",
+  "title": "Gemini 1.0",
+  "text": "Google announced Gemini 1.0, its first natively multimodal model family, in Ultra, Pro and Nano sizes.",
+  "source": "Google",
+  "url": "https://blog.google/innovation-and-ai/technology/ai/google-gemini-ai/"
+ },
+ {
+  "date": "2023-12-14",
+  "category": "math",
+  "title": "FunSearch makes new math",
+  "text": "DeepMind's FunSearch paired a language model with an automated evaluator and found new, larger constructions for the cap set problem, published in Nature.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/funsearch-making-new-discoveries-in-mathematical-sciences-using-large-language-models/"
+ },
+ {
+  "date": "2024-01-17",
+  "category": "math",
+  "title": "AlphaGeometry",
+  "text": "DeepMind's AlphaGeometry solved olympiad-level geometry problems at a level approaching human gold medalists, published in Nature.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/alphageometry-an-olympiad-level-ai-system-for-geometry/"
+ },
+ {
+  "date": "2024-01-29",
+  "category": "science",
+  "title": "Neuralink's first human implant",
+  "text": "Elon Musk said Neuralink had implanted its brain-computer interface in a human for the first time, and that the participant was recovering well.",
+  "source": "Reuters",
+  "url": "https://www.reuters.com/technology/neuralink-implants-brain-chip-first-human-musk-says-2024-01-29/"
+ },
+ {
+  "date": "2024-02-15",
+  "category": "models",
+  "title": "Sora",
+  "text": "OpenAI introduced Sora, a text-to-video model that generates videos up to a minute long.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/sora/"
+ },
+ {
+  "date": "2024-03-18",
+  "category": "compute",
+  "title": "NVIDIA Blackwell",
+  "text": "At GTC, NVIDIA announced the Blackwell platform, including the GB200 Grace Blackwell Superchip for trillion-parameter models.",
+  "source": "NVIDIA",
+  "url": "https://nvidianews.nvidia.com/news/nvidia-blackwell-platform-arrives-to-power-a-new-era-of-computing/"
+ },
+ {
+  "date": "2024-04-17",
+  "category": "robotics",
+  "title": "Electric Atlas",
+  "text": "Boston Dynamics retired its hydraulic Atlas and unveiled a fully electric Atlas humanoid built for real-world applications.",
+  "source": "Boston Dynamics",
+  "url": "https://bostondynamics.com/blog/electric-new-era-for-atlas/"
+ },
+ {
+  "date": "2024-05-08",
+  "category": "science",
+  "title": "AlphaFold 3",
+  "text": "Google DeepMind and Isomorphic Labs introduced AlphaFold 3, which predicts the structure and interactions of proteins, DNA, RNA and other molecules.",
+  "source": "Google",
+  "url": "https://blog.google/innovation-and-ai/products/google-deepmind-isomorphic-alphafold-3-ai-model/"
+ },
+ {
+  "date": "2024-05-13",
+  "category": "models",
+  "title": "GPT-4o",
+  "text": "OpenAI announced GPT-4o, an omni model that reasons across text, audio and vision in real time.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/hello-gpt-4o/"
+ },
+ {
+  "date": "2024-06-20",
+  "category": "models",
+  "title": "Claude 3.5 Sonnet",
+  "text": "Anthropic released Claude 3.5 Sonnet, which it said outperformed competitor models on key evaluations at twice the speed of Claude 3 Opus.",
+  "source": "Anthropic",
+  "url": "https://www.anthropic.com/news/claude-3-5-sonnet"
+ },
+ {
+  "date": "2024-07-25",
+  "category": "math",
+  "title": "AlphaProof reaches IMO silver",
+  "text": "DeepMind's AlphaProof and AlphaGeometry 2 solved four of six problems from the 2024 International Mathematical Olympiad, a silver-medal standard.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/ai-solves-imo-problems-at-silver-medal-level/"
+ },
+ {
+  "date": "2024-09-03",
+  "category": "compute",
+  "title": "xAI's Colossus comes online",
+  "text": "xAI's Colossus supercomputer in Memphis came online with 100,000 NVIDIA H100 GPUs.",
+  "source": "Fortune",
+  "url": "https://fortune.com/2024/09/03/elon-musk-xai-nvidia-colossus/"
+ },
+ {
+  "date": "2024-09-12",
+  "category": "models",
+  "title": "OpenAI o1",
+  "text": "OpenAI released o1-preview, a model trained to spend more time reasoning before it answers, with large gains on hard math and science problems.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/introducing-openai-o1-preview/",
+  "mind": true
+ },
+ {
+  "date": "2024-10-09",
+  "category": "science",
+  "title": "A Nobel Prize for protein AI",
+  "text": "Demis Hassabis and John Jumper received half of the Nobel Prize in Chemistry for protein structure prediction with AlphaFold. David Baker received the other half for computational protein design.",
+  "source": "Nobel Prize",
+  "url": "https://www.nobelprize.org/prizes/chemistry/2024/press-release/",
+  "mind": true
+ },
+ {
+  "date": "2024-10-22",
+  "category": "agents",
+  "title": "Claude learns to use a computer",
+  "text": "Anthropic released computer use in public beta, letting Claude move a cursor, click and type to operate software.",
+  "source": "Anthropic",
+  "url": "https://www.anthropic.com/news/3-5-models-and-computer-use"
+ },
+ {
+  "date": "2024-12-26",
+  "category": "models",
+  "title": "DeepSeek-V3",
+  "text": "DeepSeek released DeepSeek-V3, a large open-weights mixture-of-experts model.",
+  "source": "DeepSeek",
+  "url": "https://www.deepseek.com/en/news/deepseek-v3/"
+ },
+ {
+  "date": "2025-01-20",
+  "category": "models",
+  "title": "DeepSeek-R1",
+  "text": "DeepSeek released R1, an open reasoning model it said performed on par with OpenAI o1 on math, code, and reasoning, under an MIT license.",
+  "source": "DeepSeek",
+  "url": "https://www.deepseek.com/en/news/deepseek-r1/",
+  "mind": true
+ },
+ {
+  "date": "2025-01-23",
+  "category": "agents",
+  "title": "OpenAI Operator",
+  "text": "OpenAI launched Operator, an agent that uses its own browser to carry out web tasks for the user.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/introducing-operator/"
+ },
+ {
+  "date": "2025-02-19",
+  "category": "science",
+  "title": "Google's AI co-scientist",
+  "text": "Google introduced an AI co-scientist, a Gemini-based multi-agent system built to help researchers generate and refine hypotheses.",
+  "source": "Google Research",
+  "url": "https://research.google/blog/accelerating-scientific-breakthroughs-with-an-ai-co-scientist/"
+ },
+ {
+  "date": "2025-05-14",
+  "category": "math",
+  "title": "AlphaEvolve",
+  "text": "DeepMind's AlphaEvolve, a Gemini-powered coding agent, found a way to multiply 4x4 complex matrices with 48 scalar multiplications, improving on Strassen's 1969 algorithm in that setting.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/alphaevolve-a-gemini-powered-coding-agent-for-designing-advanced-algorithms/"
+ },
+ {
+  "date": "2025-05-22",
+  "category": "models",
+  "title": "Claude 4",
+  "text": "Anthropic released Claude Opus 4 and Claude Sonnet 4, with a focus on coding, longer agent tasks, and extended thinking.",
+  "source": "Anthropic",
+  "url": "https://www.anthropic.com/news/claude-4",
+  "mind": true
+ },
+ {
+  "date": "2025-07-09",
+  "category": "models",
+  "title": "Grok 4",
+  "text": "xAI released Grok 4, trained with large-scale reinforcement learning, with native tool use and real-time search.",
+  "source": "xAI",
+  "url": "https://x.ai/news/grok-4",
+  "mind": true
+ },
+ {
+  "date": "2025-07-21",
+  "category": "math",
+  "title": "Gemini Deep Think reaches IMO gold",
+  "text": "An advanced version of Gemini with Deep Think scored 35 of 42 at the 2025 International Mathematical Olympiad, gold-medal standard, officially graded by IMO coordinators.",
+  "source": "Google DeepMind",
+  "url": "https://deepmind.google/blog/advanced-version-of-gemini-with-deep-think-officially-achieves-gold-medal-standard-at-the-international-mathematical-olympiad/"
+ },
+ {
+  "date": "2025-08-07",
+  "category": "models",
+  "title": "GPT-5",
+  "text": "OpenAI released GPT-5, a unified system that can answer quickly or think longer depending on the question.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/introducing-gpt-5/",
+  "mind": true
+ },
+ {
+  "date": "2025-10-09",
+  "category": "robotics",
+  "title": "Figure 03",
+  "text": "Figure introduced Figure 03, a third-generation humanoid robot designed for household use and high-volume manufacturing.",
+  "source": "Figure",
+  "url": "https://www.figure.ai/news/introducing-figure-03"
+ },
+ {
+  "date": "2025-11-18",
+  "category": "models",
+  "title": "Gemini 3",
+  "text": "Google released Gemini 3, its most intelligent Gemini model yet, and began putting it into Search on day one.",
+  "source": "Google",
+  "url": "https://blog.google/products-and-platforms/products/gemini-3/",
+  "mind": true
+ },
+ {
+  "date": "2025-11-19",
+  "category": "robotics",
+  "title": "Figure 02 at BMW",
+  "text": "Figure reported that its Figure 02 humanoid contributed to the production of more than 30,000 cars during an 11-month deployment at BMW's Spartanburg plant.",
+  "source": "Figure",
+  "url": "https://www.figure.ai/news/production-at-bmw"
+ },
+ {
+  "date": "2025-11-24",
+  "category": "models",
+  "title": "Claude Opus 4.5",
+  "text": "Anthropic released Claude Opus 4.5, focused on coding, agents and computer use.",
+  "source": "Anthropic",
+  "url": "https://www.anthropic.com/news/claude-opus-4-5"
+ },
+ {
+  "date": "2026-03-16",
+  "category": "compute",
+  "title": "NVIDIA Vera Rubin",
+  "text": "At GTC 2026, NVIDIA announced the Vera Rubin platform, a rack-scale AI supercomputer built from seven chips.",
+  "source": "NVIDIA",
+  "url": "https://nvidianews.nvidia.com/news/nvidia-vera-rubin-platform"
+ },
+ {
+  "date": "2026-03-27",
+  "category": "autonomy",
+  "title": "Waymo passes 500,000 paid rides a week",
+  "text": "Waymo said it was providing about 500,000 paid robotaxi rides per week across 10 U.S. cities, double its weekly volume from less than a year earlier.",
+  "source": "TechCrunch",
+  "url": "https://techcrunch.com/2026/03/27/waymo-skyrocketing-ridership-in-one-chart/"
+ },
+ {
+  "date": "2026-05-20",
+  "category": "math",
+  "title": "An OpenAI model disproves a discrete geometry conjecture",
+  "text": "An internal OpenAI model disproved a longstanding conjecture on Erdős's planar unit distance problem. External mathematicians checked the proof.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/model-disproves-discrete-geometry-conjecture/"
+ },
+ {
+  "date": "2026-09-03",
+  "category": "models",
+  "title": "GPT-6 Astra",
+  "text": "OpenAI released GPT-6 Astra, a model it described as built for computer use, browsing, software engineering, and professional work.",
+  "source": "OpenAI",
+  "url": "https://openai.com/index/gpt-6-astra/",
+  "mind": true
+ },
+ {
+  "date": "2026-10-21",
+  "category": "robotics",
+  "title": "Tesla starts Optimus production",
+  "text": "Tesla began early production of its Optimus humanoid robot on a line in Fremont, California.",
+  "source": "TechCrunch",
+  "url": "https://techcrunch.com/2026/10/21/tesla-stars-optimus-robot-production-in-california-as-profit-falls-43/"
+ },
+ {
+  "date": "2026-11-04",
+  "category": "flying",
+  "title": "Joby enters the final stage of FAA certification",
+  "text": "Joby reported completing a wide range of for-credit testing in the fifth and final stage of FAA type certification for its electric air taxi.",
+  "source": "Joby Aviation",
+  "url": "https://www.jobyaviation.com/news/joby-reports-third-quarter-2026-financial-results"
+ },
+ {
+  "date": "2026-11-18",
+  "category": "models",
+  "title": "Gemini 4 Neon",
+  "text": "Google DeepMind introduced Gemini 4 Neon, a faster frontier model for software engineering, knowledge work, and science.",
+  "source": "Google",
+  "url": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/introducing-gemini-4-neon/",
+  "mind": true
+ },
+ {
+  "date": "2026-11-29",
+  "category": "onchain",
+  "title": "Genesis",
+  "text": "The first full cycle of the Singularity fee program on Solana. 211,579.26 tokens were burned, and 62,127.29 tokens plus 0.045 SOL were added as liquidity, with the LP receipt burned. Hourly runs started after this.",
+  "source": "Solscan",
+  "url": "https://solscan.io/tx/42cESGx1nsPaQuqCU3eJ8BRMJ9Lms9nGS2YTWe8oZEMWKbv8WgTFjMAxCHFZDZri33g6HwgYozQgKJwUndakXAw8",
+  "mind": true
+ }
+]

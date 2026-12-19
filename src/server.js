@@ -1,0 +1,291 @@
+#!/usr/bin/env node
+// Production web + scheduler service for The Singularity Mind (Railway).
+// Serves the unified Mind page, the live studio API, generated artifacts, and /health,
+// and runs the autonomous studio agent on a schedule within the daily and monthly budget caps.
+import http from "node:http";
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { openStudioStore } from "./studio-store.js";
+import { openStore } from "./store.js";
+import { openBudgetLedger } from "./budget.js";
+import { detectPlugins } from "./plugins/registry.js";
+import { resolveAuthorName } from "./toolkit/writing.js";
+
+const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
+const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
+const MIND_PAGE = path.join(PUB, "mind", "index.html");
+
+export function resolveDataDir(env = process.env) {
+  if (env.DATA_DIR) return path.resolve(env.DATA_DIR);
+  if (env.MIND_DATA_DIR) return path.resolve(env.MIND_DATA_DIR);
+  if (existsSync("/data")) return "/data";
+  return path.join(ROOT, "data");
+}
+
+const DATA_DIR = resolveDataDir();
+const PORT = Number(process.env.PORT || 3000);
+const HOST = "0.0.0.0";
+
+const TYPES = {
+  html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", js: "application/javascript; charset=utf-8",
+  mjs: "application/javascript; charset=utf-8", json: "application/json; charset=utf-8", png: "image/png",
+  jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif", svg: "image/svg+xml",
+  ico: "image/x-icon", ttf: "font/ttf", otf: "font/otf", woff: "font/woff", woff2: "font/woff2",
+  mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg", mid: "audio/midi",
+  glb: "model/gltf-binary", gltf: "model/gltf+json", stl: "model/stl", obj: "text/plain; charset=utf-8",
+  wasm: "application/wasm", pck: "application/octet-stream", zip: "application/zip", rbxl: "application/octet-stream",
+  rbxlx: "application/xml", txt: "text/plain; charset=utf-8", md: "text/markdown; charset=utf-8", pdf: "application/pdf",
+  py: "text/plain; charset=utf-8", csv: "text/csv; charset=utf-8",
+};
+
+const ALLOWED_ORIGINS = new Set(
+  String(process.env.MIND_CORS_ORIGINS || "https://singularityonsol.com,https://www.singularityonsol.com,https://singularity-site-production.up.railway.app")
+    .split(",").map((s) => s.trim()).filter(Boolean),
+);
+
+const BASE_HEADERS = {
+  "x-content-type-options": "nosniff",
+  "referrer-policy": "no-referrer",
+  "permissions-policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+  "cross-origin-resource-policy": "cross-origin",
+};
+
+function corsHeaders(req) {
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    return { "access-control-allow-origin": origin, vary: "Origin", "access-control-allow-methods": "GET, HEAD, OPTIONS", "access-control-allow-headers": "content-type" };
+  }
+  return {};
+}
+
+// ---------- scheduler ----------
+const schedule = {
+  enabled: process.env.MIND_SCHEDULE_ENABLED === "1",
+  intervalHours: Math.max(0.25, Number(process.env.MIND_INTERVAL_HOURS || 6)),
+  running: false,
+  lastRunAt: null,
+  lastResult: null,
+  nextRunAt: null,
+  runs: 0,
+};
+
+function log(...a) { console.log("[mind-server]", ...a); }
+
+function runSession(reason) {
+  if (schedule.running) return false;
+  if (!process.env.XAI_API_KEY) { log("skip session (" + reason + "): XAI_API_KEY not set"); return false; }
+  schedule.running = true;
+  schedule.lastRunAt = new Date().toISOString();
+  schedule.runs++;
+  log("starting autonomous session (" + reason + ")");
+  const studio = openStudioStore(DATA_DIR);
+  studio.logActivity({ action: "Autonomous session started (" + reason + ")", tool: "scheduler", plugin: "Mind Runtime", status: "done" });
+  const child = spawn(process.execPath, [path.join(ROOT, "src", "run-studio.js"), "--data", DATA_DIR], {
+    cwd: ROOT,
+    env: { ...process.env, MIND_DATA_DIR: DATA_DIR },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let out = "";
+  child.stdout.on("data", (d) => { out += d; if (out.length > 20000) out = out.slice(-20000); });
+  child.stderr.on("data", (d) => process.stderr.write(d));
+  const timeoutMs = Number(process.env.MIND_SESSION_TIMEOUT_MIN || 45) * 60000;
+  const killer = setTimeout(() => { log("session timeout, stopping child"); child.kill("SIGTERM"); }, timeoutMs);
+  child.on("close", (code) => {
+    clearTimeout(killer);
+    schedule.running = false;
+    let parsed = null;
+    try { parsed = JSON.parse(out); } catch {}
+    schedule.lastResult = parsed
+      ? { ok: parsed.ok, skipped: parsed.skipped, reason: parsed.reason, turns: parsed.turns, published: (parsed.published || []).length }
+      : { ok: code === 0, exitCode: code };
+    log("session finished", JSON.stringify(schedule.lastResult));
+    try {
+      openStudioStore(DATA_DIR).logActivity({
+        action: "Autonomous session finished" + (schedule.lastResult.published ? " (" + schedule.lastResult.published + " published)" : ""),
+        tool: "scheduler", plugin: "Mind Runtime", status: schedule.lastResult.ok || schedule.lastResult.skipped ? "done" : "error",
+      });
+    } catch {}
+  });
+  return true;
+}
+
+function startScheduler() {
+  const studio = openStudioStore(DATA_DIR);
+  const startupEnabled = process.env.MIND_STARTUP_RUN !== "0";
+  if (startupEnabled && process.env.XAI_API_KEY && studio.pieces().length === 0) {
+    setTimeout(() => runSession("startup, no creations yet"), 5000);
+  }
+  if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
+  const ms = schedule.intervalHours * 3600000;
+  schedule.nextRunAt = new Date(Date.now() + ms).toISOString();
+  setInterval(() => {
+    schedule.nextRunAt = new Date(Date.now() + ms).toISOString();
+    runSession("scheduled");
+  }, ms).unref();
+  log("scheduler enabled, every " + schedule.intervalHours + "h");
+}
+
+// ---------- helpers ----------
+function safeJoin(base, rel) {
+  const full = path.resolve(base, "." + path.posix.normalize("/" + rel));
+  if (full !== base && !full.startsWith(base + path.sep)) return null;
+  return full;
+}
+
+function sendFile(res, file, extra = {}, method = "GET") {
+  const ext = path.extname(file).slice(1).toLowerCase();
+  const body = readFileSync(file);
+  res.writeHead(200, { ...BASE_HEADERS, "content-type": TYPES[ext] || "application/octet-stream", "content-length": body.length, ...extra });
+  res.end(method === "HEAD" ? undefined : body);
+}
+
+function budgetSummary() {
+  try {
+    const t = openBudgetLedger(DATA_DIR, { budgetUsdPerDay: 0.75, budgetUsdPerMonth: 20 }).totals();
+    return { day: t.day, month: t.month, spentToday: t.spentToday, dailyCapUsd: t.dailyCapUsd, spentMonth: t.spentMonth, monthlyCapUsd: t.monthlyCapUsd, remainingToday: t.remainingToday, remainingMonth: t.remainingMonth };
+  } catch { return null; }
+}
+
+function journalWallet() {
+  try { return JSON.parse(readFileSync(path.join(ROOT, "config", "mind.json"), "utf8")).journalWallet || null; } catch { return null; }
+}
+
+function listArtifacts() {
+  const dir = path.join(DATA_DIR, "studio", "artifacts");
+  if (!existsSync(dir)) return [];
+  const out = [];
+  const walk = (d, rel) => {
+    for (const name of readdirSync(d)) {
+      if (name.startsWith(".")) continue;
+      const f = path.join(d, name);
+      const st = statSync(f);
+      const r = rel ? rel + "/" + name : name;
+      if (st.isDirectory()) walk(f, r);
+      else out.push({ path: r, url: "/api/mind/studio/artifacts/" + r.split("/").map(encodeURIComponent).join("/"), bytes: st.size, updatedAt: st.mtime.toISOString() });
+    }
+  };
+  walk(dir, "");
+  return out;
+}
+
+// ---------- server ----------
+mkdirSync(DATA_DIR, { recursive: true });
+const studio = openStudioStore(DATA_DIR);
+const store = openStore(DATA_DIR);
+
+const server = http.createServer(async (req, res) => {
+  const cors = corsHeaders(req);
+  const sendJson = (obj, code = 200, extra = {}) => {
+    const body = JSON.stringify(obj);
+    res.writeHead(code, { ...BASE_HEADERS, ...cors, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra });
+    res.end(req.method === "HEAD" ? undefined : body);
+  };
+  const notFound = () => { res.writeHead(404, { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8" }); res.end("Not found"); };
+
+  try {
+    const u = new URL(req.url, "http://localhost");
+    let p;
+    try { p = decodeURIComponent(u.pathname); } catch { res.writeHead(400); return res.end("Bad request"); }
+    const m = req.method;
+    if (p.includes("\0") || p.split("/").includes("..")) { res.writeHead(400); return res.end("Bad request"); }
+
+    if (m === "OPTIONS") { res.writeHead(204, { ...BASE_HEADERS, ...cors }); return res.end(); }
+    if (m !== "GET" && m !== "HEAD" && m !== "POST") { res.writeHead(405, BASE_HEADERS); return res.end("Method not allowed"); }
+
+    if (p === "/health" || p === "/healthz") {
+      const plugins = detectPlugins();
+      return sendJson({
+        ok: true,
+        plugins: plugins.total ?? (plugins.plugins || []).length,
+        pluginCounts: plugins.counts || null,
+        creations: studio.pieces().length,
+        dataDirPersistent: DATA_DIR === "/data" || DATA_DIR.startsWith("/data/"),
+        scheduler: { enabled: schedule.enabled, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt, runs: schedule.runs },
+        budget: budgetSummary(),
+        uptimeSec: Math.round(process.uptime()),
+      });
+    }
+
+    if (p === "/api/mind/studio" && (m === "GET" || m === "HEAD")) {
+      const naming = resolveAuthorName({ existingArticles: store.articles() });
+      const snap = studio.studioSnapshot({ name: naming.author, namingPhase: naming.phase, safetyGate: "strict-sandbox", autoPost: true });
+      return sendJson({
+        ...snap,
+        creations: snap.pieces,
+        artifacts: listArtifacts(),
+        budget: budgetSummary(),
+        wallet: journalWallet(),
+        scheduler: { enabled: schedule.enabled, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt },
+      });
+    }
+
+    if (p === "/api/mind/studio/feedback" && m === "GET") return sendJson({ feedback: studio.feedback() });
+
+    const artMatch = p.match(/^\/api\/mind\/studio\/artifacts\/(.+)$/);
+    if (artMatch && (m === "GET" || m === "HEAD")) {
+      const base = path.resolve(DATA_DIR, "studio", "artifacts");
+      const full = safeJoin(base, artMatch[1]);
+      if (!full || !existsSync(full) || !statSync(full).isFile() || path.basename(full).startsWith(".")) return notFound();
+      const ext = path.extname(full).slice(1).toLowerCase();
+      const isHtml = ext === "html" || ext === "htm";
+      return sendFile(res, full, {
+        ...cors,
+        "content-type": isHtml ? "text/html; charset=utf-8" : (TYPES[ext] || "application/octet-stream"),
+        "content-security-policy": isHtml
+          ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts"
+          : "default-src 'none'; sandbox",
+        "cache-control": "public, max-age=60",
+      }, m);
+    }
+
+    const prevMatch = p.match(/^\/api\/mind\/studio\/preview\/([A-Za-z0-9_.-]+\.(png|jpg|webp|gif))$/);
+    if (prevMatch && (m === "GET" || m === "HEAD")) {
+      const f = studio.path("previews", prevMatch[1]);
+      if (!existsSync(f)) return notFound();
+      return sendFile(res, f, { ...cors, "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=60" }, m);
+    }
+
+    if (m === "POST") {
+      const viewMatch = p.match(/^\/api\/mind\/studio\/([A-Za-z0-9_-]+)\/view$/);
+      if (viewMatch) return sendJson({ ok: true, id: viewMatch[1], views: studio.recordView(viewMatch[1]) }, 200);
+      const rxMatch = p.match(/^\/api\/mind\/studio\/([A-Za-z0-9_-]+)\/react$/);
+      if (rxMatch) {
+        let body = "";
+        for await (const chunk of req) { body += chunk; if (body.length > 4096) break; }
+        let parsed = {};
+        try { parsed = body ? JSON.parse(body) : {}; } catch {}
+        const reactions = studio.recordReaction(rxMatch[1], parsed.kind);
+        if (!reactions) return sendJson({ error: "invalid reaction" }, 400);
+        return sendJson({ ok: true, id: rxMatch[1], reactions });
+      }
+      res.writeHead(405, BASE_HEADERS); return res.end("Method not allowed");
+    }
+
+    // Unified Mind page
+    if (["/", "/mind", "/mind/", "/mind/index.html", "/mind/studio", "/mind/studio/", "/mind/studio/index.html"].includes(p)) {
+      // <base> keeps the page's relative nav links correct whether it is opened at /, /mind or /mind/studio.
+      const body = Buffer.from(readFileSync(MIND_PAGE, "utf8").replace(/<head([^>]*)>/i, '<head$1>\n<base href="/mind/" />'));
+      res.writeHead(200, { ...BASE_HEADERS, "content-type": TYPES.html, "content-length": body.length, "cache-control": "no-cache", "content-security-policy": "frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app" });
+      return res.end(m === "HEAD" ? undefined : body);
+    }
+
+    // Static site files shipped with the page (favicons, fonts, vendor libs)
+    let rel = p;
+    let full = safeJoin(PUB, rel);
+    if (!full) { res.writeHead(400); return res.end("Bad request"); }
+    if (existsSync(full) && statSync(full).isDirectory()) full = path.join(full, "index.html");
+    if (!existsSync(full) || !statSync(full).isFile()) return notFound();
+    return sendFile(res, full, { "cache-control": "public, max-age=300" }, m);
+  } catch (err) {
+    sendJson({ error: "internal error" }, 500);
+    console.error("[mind-server] error", String(err?.message || err));
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  log("listening on " + HOST + ":" + PORT + " data=" + DATA_DIR);
+  startScheduler();
+});
+
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000).unref(); });

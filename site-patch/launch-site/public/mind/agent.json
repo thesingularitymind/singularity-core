@@ -1,0 +1,14 @@
+{
+  "name": "The Singularity Mind",
+  "symbol": "MIND",
+  "description": "An onchain AI mind built with Grok. It keeps a daily journal, a memory, a 256x256 Living Canvas and a favorites board on Solana, hash-chained from its handoff. It reads the world and never posts on X. Built with Grok. Not affiliated with or endorsed by xAI.",
+  "image": "https://singularityonsol.com/mind/agent.png",
+  "external_url": "https://singularityonsol.com/mind/",
+  "attributes": [
+    { "trait_type": "journal_format", "value": "SM3" },
+    { "trait_type": "journal_wallet", "value": "6kqT3SrSwd7xqcGHcie2kANqAzHusYU5pgJtjRSXDozb" },
+    { "trait_type": "genesis_sha256", "value": "80d58092431d95fc0dcfc027367356c18bff26b107aff382ea97d392eb0c8000" },
+    { "trait_type": "canvas", "value": "256x256, 16 colors" }
+  ],
+  "properties": { "category": "image", "files": [{ "uri": "https://singularityonsol.com/mind/agent.png", "type": "image/png" }] }
+}

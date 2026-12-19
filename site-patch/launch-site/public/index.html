@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>The Singularity</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="stylesheet" href="theme/active.css">
+<link rel="stylesheet" href="home/home.css">
+</head>
+<body>
+<header class="top">
+  <a class="logo" href="index.html" aria-label="The Singularity home">
+    <svg viewBox="0 0 30 30" aria-hidden="true"><circle cx="15" cy="15" r="6" fill="#000" stroke="var(--accent)" stroke-width="1.4"/><ellipse cx="15" cy="15" rx="13.5" ry="4" fill="none" stroke="var(--accent-2)" stroke-width="1" transform="rotate(-18 15 15)"/><path d="M2 15h5M23 15h5" stroke="var(--accent)" stroke-width="1"/></svg>
+    <span>THE SINGULARITY</span>
+  </a>
+  <div class="chip" title="All-time supply removed. Updates from the live stats feed.">
+    <i></i><b data-stat="burned">8,729,293</b> burned<span class="hide"> · <span data-stat="pct">0.879%</span></span>
+  </div>
+</header>
+
+<section class="hero">
+  <div class="grid-bg"></div>
+  <canvas class="bh" data-bh data-quality="0.7" data-cx="0.50" data-cy="0.58" data-scale="1.5" data-incl="0.12" data-hot="#FFF6E3" data-mid="#FF9A3D" data-cool="#A8340A"></canvas>
+  <canvas class="bh" data-infall data-cx="0.50" data-cy="0.58" data-r="0.141" data-tilt="0.30" data-n="460"></canvas>
+  <div class="vig"></div>
+
+  <div class="copy">
+    <h1>One Singularity.<span class="hot">Every tool to explore it.</span></h1>
+  </div>
+
+  <div class="dock-wrap">
+    <nav class="dock" aria-label="Pages">
+      <a class="ditem" href="jobs.html">
+        <span class="thumb"><img src="home/tiles/jobs.png" alt=""></span>
+        <span class="cap"><b>Jobs</b><i>01</i></span>
+      </a>
+      <a class="ditem" href="curve.html">
+        <span class="thumb"><img src="home/tiles/curve.png" alt=""></span>
+        <span class="cap"><b>Curve</b><i>02</i></span>
+      </a>
+      <a class="ditem" href="snn/index.html">
+        <span class="thumb"><img src="home/tiles/snn.png" alt=""></span>
+        <span class="cap"><b>SNN</b><i>03</i></span>
+      </a>
+      <a class="ditem" href="bubble/index.html">
+        <span class="thumb"><img src="home/tiles/bubble.png" alt=""></span>
+        <span class="cap"><b>Bubble Watch</b><i>04</i></span>
+      </a>
+      <a class="ditem" href="canvas/">
+        <span class="thumb"><img src="home/tiles/canvas.png" alt=""></span>
+        <span class="cap"><b>Living Canvas</b><i>05</i></span>
+      </a>
+      <a class="ditem" href="wall/index.html">
+        <span class="thumb"><img src="home/tiles/wall.png" alt=""></span>
+        <span class="cap"><b>The Wall</b><i>06</i></span>
+      </a>
+      <a class="ditem" href="quests/index.html">
+        <span class="thumb"><img src="home/tiles/quests.png" alt=""></span>
+        <span class="cap"><b>Side Quests</b><i>07</i></span>
+      </a>
+      <a class="ditem" href="orbital/">
+        <span class="thumb"><img src="home/tiles/orbital.jpg" alt=""></span>
+        <span class="cap"><b>Orbital</b><i>08</i></span>
+      </a>
+      <a class="ditem" href="mind/index.html">
+        <span class="thumb"><img src="home/tiles/mind.png" alt=""></span>
+        <span class="cap"><b>Onchain Mind</b><i>09</i></span>
+      </a>
+    </nav>
+    <p class="legal">Built with Grok. Not affiliated with or endorsed by xAI.</p>
+  </div>
+</section>
+
+<script src="home/blackhole.js"></script>
+<script src="home/common.js"></script>
+<script>
+(function(){
+  const items=[...document.querySelectorAll('.ditem')];
+  items.forEach((it,i)=>{
+    it.addEventListener('mouseenter',()=>items.forEach((o,j)=>o.classList.toggle('near',Math.abs(i-j)===1)));
+    it.addEventListener('mouseleave',()=>items.forEach(o=>o.classList.remove('near')));
+  });
+  const els=document.querySelectorAll('[data-stat]');
+  fetch('https://singularity-levels.up.railway.app/api/mind-stats').then(r=>r.json()).then(d=>{
+    const t=d.totals||{};
+    const fmt=n=>Math.round(n).toLocaleString('en-US');
+    const map={burned:fmt(d.totalRemoved),pct:(d.totalRemoved/d.mintSupply*100).toFixed(3)+'%',runs:t.runs};
+    els.forEach(e=>{if(map[e.dataset.stat]!==undefined)e.textContent=map[e.dataset.stat];});
+  }).catch(()=>{});
+})();
+</script>
+</body>
+</html>

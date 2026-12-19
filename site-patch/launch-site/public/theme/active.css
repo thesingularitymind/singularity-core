@@ -1,0 +1,8 @@
+/* ==========================================================================
+   THEME SWITCH (one line)
+   Every page links this file. To change the site's look, edit the @import below.
+     Ember Orbit (current):  @import url("theme-ember-orbit.css");
+     Old neutral (backup):   @import url("theme.css");
+   theme.css is kept untouched as the backup.
+   ========================================================================== */
+@import url("theme-ember-orbit.css");

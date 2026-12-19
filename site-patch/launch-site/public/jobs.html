@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Get a Job in the Singularity | THE SINGULARITY</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" href="favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="description" content="Live openings at AI companies and in singularity work, pulled from public job boards. Filter by category, company, location and remote.">
+<link rel="stylesheet" href="theme/active.css">
+<link rel="stylesheet" href="assets/site.css">
+<link rel="stylesheet" href="assets/jobs2.css">
+<link rel="stylesheet" href="theme/chrome.css">
+<script src="theme/chrome.js" data-root="" data-page="jobs"></script>
+</head>
+<body class="jb">
+<main>
+<section class="j-hero">
+  <div class="orbs" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="jw">
+    <p class="kick"><i></i>01 / Jobs</p>
+    <h1><span>Get a job in</span><span class="em">the Singularity.</span></h1>
+    <p class="snap"><b id="sJobs">0</b> open roles at <b id="sCos">0</b> companies. <b id="sRemote">0</b> remote, <b id="sNew">0</b> posted this week. <span id="sWhen">Loading snapshot</span></p>
+
+    <div class="finder" id="filters">
+      <label class="f-search"><span class="sr">Search roles</span><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 13.5L18 18" stroke="currentColor" stroke-width="1.6"/></svg><input id="q" type="search" placeholder="Search a title, skill or company" autocomplete="off"></label>
+      <label class="f-sel"><span class="sr">Company</span><select id="fCompany"><option value="">All companies</option></select></label>
+      <label class="f-sel"><span class="sr">Location</span><select id="fLoc"><option value="">All locations</option></select></label>
+      <label class="rem" id="fRemoteWrap"><input type="checkbox" id="fRemote"><span class="box" aria-hidden="true"></span>Remote only</label>
+    </div>
+    <div class="go-row">
+      <a class="go" href="#openings"><b id="rCountHero">0</b> roles <span aria-hidden="true">&darr;</span></a>
+      <button class="clear" id="clearBtn" type="button">Reset</button>
+    </div>
+    <select id="fCat" hidden aria-hidden="true" tabindex="-1"><option value=""></option></select>
+  </div>
+</section>
+
+<section class="cats-sec" id="cats">
+  <div class="jw">
+    <div class="cats-head"><h2 class="sh rv">Browse by category.</h2><p class="sp rv">Tap a category to see its roles and how people break in.</p></div>
+    <div class="catgrid" id="catgrid"></div>
+    <div class="breakin" id="breakin" aria-live="polite"></div>
+  </div>
+</section>
+
+<section class="who" id="hiringPanel">
+  <div class="jw">
+    <h2 class="sh rv">Who's hiring.</h2>
+    <p class="sp rv">Every company in the snapshot, sized by open roles. Tap one to filter. <span id="hiringSub"></span></p>
+    <div class="cloud" id="hiring"></div>
+  </div>
+</section>
+
+<section class="openings" id="openings">
+  <div class="jw">
+    <div class="o-head">
+      <h2 class="sh"><b id="rCount">0</b> roles</h2>
+      <div class="o-ctl"><span class="chips" id="activeChips"></span><label class="sort">Sort <select id="sort"><option value="new">Newest first</option><option value="company">Company A to Z</option><option value="title">Title A to Z</option></select></label></div>
+    </div>
+    <div class="jobs" id="jobList"></div>
+    <div class="more"><button class="mbtn" id="moreBtn" type="button">Show more roles</button></div>
+
+</section>
+
+<section class="sources" id="sources"><div class="jw">
+  <h2 class="sh small">Straight from the job boards.</h2>
+  <p class="sp">We read each company's public job board and save a snapshot. Every listing links to the company's own application page.</p>
+  <div class="srcgrid" id="srcgrid"></div>
+  <details class="feedlist"><summary>Feed status for every company</summary><table id="feedTable"><thead><tr><th>Company</th><th>Board</th><th>Status</th><th>Open roles</th></tr></thead><tbody></tbody></table></details>
+</div></section>
+</main>
+<script src="data/jobs-snapshot.js"></script>
+<script src="assets/jobs2.js"></script>
+</body>
+</html>

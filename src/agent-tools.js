@@ -1,0 +1,1442 @@
+// Real creative & research tools exposed to the autonomous Singularity Mind Grok agent.
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { checkSafety, checkQuality, checkToolSafety, quarantinePiece, STRICT_SANDBOX, STRICT_CSP } from "./safety-gate.js";
+import { generate3DModel } from "./plugins/meshy-3d.js";
+import { generateSkybox } from "./plugins/skybox-3d.js";
+import { detectPlugins } from "./plugins/registry.js";
+import { scaffoldRojoProject, scanRojoProjectSafety, buildRobloxPlace } from "./plugins/roblox-builder.js";
+import { bundleCreationHtml } from "./vendor-bundle.js";
+import { estimateChatCost, estimateImageCost, estimateVideoCost } from "./budget.js";
+import { anchorCreationProof } from "./anchor.js";
+
+const BLOCKED_CMD_PATTERNS = [
+  /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
+  /\b(git\s+push|git\s+remote|gh\s+|railway\s+|npm\s+publish|docker\s+)\b/i,
+  /\b(rm\s+-rf\s+\/|mkfs|dd\s+if=|shutdown|reboot|killall|chmod\s+777\s+\/)\b/i,
+  /\b(printenv|export\s+-p|cat\s+\/proc|XAI_API_KEY|JOURNAL_PRIVATE_KEY|GITHUB_TOKEN|SINGULARITY_GITHUB_TOKEN|GB_ADMIN)\b|(?:^|[;&|]\s*)env(?:\s|$)/i,
+  /\.\.\/|\/etc\/|\/root\/|\/home\//,
+];
+
+function safeProjectPath(projectsRoot, relPath = "") {
+  const cleaned = String(relPath || "").replace(/^\/+/, "");
+  const full = path.resolve(projectsRoot, cleaned);
+  const rel = path.relative(path.resolve(projectsRoot), full);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+    throw new Error("Path escapes studio projects workspace.");
+  }
+  return full;
+}
+
+
+function resolveAssetFile(projectsRoot, projectSlug, rawPath) {
+  let p = String(rawPath || "").trim().replace(/^\.\//, "").replace(/^projects\//, "");
+  if (!p) throw new Error("Empty asset path.");
+  const candidates = [];
+  if (projectSlug) {
+    const slug = String(projectSlug).replace(/[^a-z0-9_-]/gi, "");
+    if (!p.startsWith(slug + "/")) {
+      candidates.push(path.join(slug, p));
+    }
+  }
+  candidates.push(p);
+  if (!p.includes("/")) {
+    candidates.push(path.join("home-world", "assets", p));
+  }
+  for (const cand of candidates) {
+    const full = safeProjectPath(projectsRoot, cand);
+    if (existsSync(full)) return { full, rel: cand };
+  }
+  const fallback = safeProjectPath(projectsRoot, candidates[0]);
+  return { full: fallback, rel: candidates[0] };
+}
+
+function mimeForExt(filePath) {
+  const ext = path.extname(String(filePath || "")).toLowerCase();
+  if (ext === ".png") return "image/png";
+  if (ext === ".jpg" || ext === ".jpeg") return "image/jpeg";
+  if (ext === ".webp") return "image/webp";
+  if (ext === ".mp4") return "video/mp4";
+  if (ext === ".webm") return "video/webm";
+  return "application/octet-stream";
+}
+
+function findChrome() {
+  for (const bin of ["google-chrome", "chromium", "chromium-browser"]) {
+    try {
+      const p = execFileSync("which", [bin], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+      if (p) return p;
+    } catch {}
+  }
+  return null;
+}
+
+function findBlender() {
+  try {
+    const p = execFileSync("which", ["blender"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return p || null;
+  } catch {
+    return null;
+  }
+}
+
+function isPngBlank(buf) {
+  if (!buf || buf.length < 1500) return true;
+  // Rough entropy/variance check on compressed PNG byte length: solid color 1280x720 PNG is usually < 6KB
+  return buf.length < 5500;
+}
+
+export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 720, waitMs = 1800, screenshotPath = null } = {}) {
+  const chrome = findChrome();
+  if (!chrome) {
+    return { ok: false, skipped: true, errors: ["Headless Chrome not found"], blank: true, screenshotPath: null };
+  }
+
+  const port = 19222 + Math.floor(Math.random() * 10000);
+  const proc = spawn(
+    chrome,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--enable-webgl",
+      "--ignore-gpu-blocklist",
+      "--use-gl=angle",
+      "--use-angle=swiftshader",
+      "--enable-unsafe-swiftshader",
+      "--hide-scrollbars",
+      "--mute-audio",
+      `--window-size=${width},${height}`,
+      `--remote-debugging-port=${port}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  );
+
+  let ws = null;
+  try {
+    // Wait for CDP endpoint
+    let wsUrl = null;
+    for (let i = 0; i < 40; i++) {
+      await new Promise((r) => setTimeout(r, 150));
+      try {
+        const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+        const targets = await res.json();
+        const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
+        if (page) { wsUrl = page.webSocketDebuggerUrl; break; }
+      } catch {}
+    }
+    if (!wsUrl) {
+      return { ok: false, skipped: false, errors: ["CDP failed to start"], blank: true, screenshotPath: null };
+    }
+
+    ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", reject, { once: true });
+    });
+
+    let seq = 0;
+    const pending = new Map();
+    const errors = [];
+    const logs = [];
+
+    ws.addEventListener("message", (ev) => {
+      const msg = JSON.parse(String(ev.data));
+      if (msg.id && pending.has(msg.id)) {
+        const { resolve, reject } = pending.get(msg.id);
+        pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+        return;
+      }
+      if (msg.method === "Runtime.exceptionThrown") {
+        const d = msg.params?.exceptionDetails;
+        errors.push(d?.exception?.description || d?.text || "Runtime exception");
+      } else if (msg.method === "Runtime.consoleAPICalled") {
+        const t = msg.params?.type;
+        const txt = (msg.params?.args || []).map((a) => a.value ?? a.description ?? "").join(" ");
+        if (t === "error") errors.push(txt);
+        else if (txt) logs.push(txt.slice(0, 200));
+      } else if (msg.method === "Log.entryAdded" && msg.params?.entry?.level === "error") {
+        errors.push(msg.params.entry.text || "Log error");
+      }
+    });
+
+    const send = (method, params = {}) =>
+      new Promise((resolve, reject) => {
+        const id = ++seq;
+        pending.set(id, { resolve, reject });
+        ws.send(JSON.stringify({ id, method, params }));
+      });
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Log.enable");
+    await send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: width < 500 });
+
+    // Inject lightweight error-forwarding bridge inside the sandboxed creation so uncaught errors surface cleanly
+    const errProbe = `<script>window.addEventListener("error",function(e){try{parent.postMessage({__mindErr:String(e.message||e.error||"Script error")},"*");}catch{}});window.addEventListener("unhandledrejection",function(e){try{parent.postMessage({__mindErr:String(e.reason||"Promise rejection")},"*");}catch{}});</script>`;
+    const instrumented = /<head\b[^>]*>/i.test(html)
+      ? html.replace(/<head\b[^>]*>/i, (m) => m + errProbe)
+      : errProbe + html;
+
+    const escaped = instrumented.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+    const harness = `<!doctype html><html><head><style>html,body,iframe{margin:0;padding:0;width:100%;height:100%;border:0;background:#060504;overflow:hidden}</style><script>addEventListener("message",function(e){if(e.data&&e.data.__mindErr)console.error(e.data.__mindErr);});</script></head><body><iframe sandbox="${STRICT_SANDBOX}" referrerpolicy="no-referrer" srcdoc="${escaped}"></iframe></body></html>`;
+
+    const frameTree = await send("Page.getFrameTree");
+    await send("Page.setDocumentContent", { frameId: frameTree.frameTree.frame.id, html: harness });
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    const shot = await send("Page.captureScreenshot", { format: "png" });
+    const pngBuf = Buffer.from(shot.data, "base64");
+    const blank = isPngBlank(pngBuf);
+
+    if (screenshotPath) {
+      mkdirSync(path.dirname(screenshotPath), { recursive: true });
+      writeFileSync(screenshotPath, pngBuf);
+    }
+
+    return {
+      ok: errors.length === 0 && !blank,
+      skipped: false,
+      errors: errors.slice(0, 12),
+      logs: logs.slice(0, 10),
+      blank,
+      screenshotPath: screenshotPath || null,
+      dimensions: { width, height },
+      bytes: pngBuf.length,
+    };
+  } finally {
+    try { ws?.close(); } catch {}
+    try { proc.kill("SIGKILL"); } catch {}
+  }
+}
+
+export const TOOL_DEFINITIONS = [
+  {
+    type: "function",
+    function: {
+      name: "list_workspace",
+      description: "List files in the Mind's studio projects workspace (/data/studio/projects) or inside a specific project folder.",
+      parameters: {
+        type: "object",
+        properties: {
+          subpath: { type: "string", description: "Optional relative folder inside projects/, e.g. 'ember-citadel' or '' for root." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_file",
+      description: "Read a UTF-8 text file inside the studio projects workspace.",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path inside projects/, e.g. 'ember-citadel/index.html'." },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_file",
+      description: "Write a UTF-8 text file inside the studio projects workspace (HTML, JS, Python, Blender script, project notes, etc.).",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "Relative path inside projects/, e.g. 'ember-citadel/index.html'." },
+          content: { type: "string", description: "Full file content." },
+        },
+        required: ["path", "content"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "run_command",
+      description: "Run a sandboxed command (python3, node, ffmpeg) inside a project folder with no network/secrets access. Great for generating high-res Pillow/NumPy artwork, procedural textures, or FFmpeg videos.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug folder name." },
+          command: { type: "string", description: "Shell command to run inside the project folder." },
+          timeoutMs: { type: "number", description: "Optional timeout in ms (default 30000, max 60000)." },
+        },
+        required: ["project", "command"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_image",
+      description: "Generate a real high-resolution PNG image using xAI's image generation API (grok-imagine-image-2.0). Save it into a project's assets/ folder to use as standalone art, a skybox, texture, sprite, or poster. Costs ~$0.07 from your budget.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug folder name." },
+          filename: { type: "string", description: "Output filename inside assets/, e.g. 'skybox.png' or 'monolith.png'." },
+          prompt: { type: "string", description: "Detailed visual prompt for the image." },
+          aspect_ratio: { type: "string", description: "Optional aspect ratio: '16:9', '1:1', '9:16', '4:3'." },
+        },
+        required: ["project", "filename", "prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "blender_run",
+      description: "Run a headless Blender Python script (blender --background --python <script>) inside a project folder to build real 3D .glb models, lit renders, or animations.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug folder name." },
+          scriptPath: { type: "string", description: "Relative path to the .py script inside the project folder, e.g. 'build_scene.py'." },
+        },
+        required: ["project", "scriptPath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web_research",
+      description: "Read-only research tool to fetch real public information from arXiv, Wikipedia, Hacker News, live Singularity stats, or a public HTTPS page.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", enum: ["arxiv", "wikipedia", "hackernews", "mind-stats", "url"] },
+          query: { type: "string", description: "Search topic (for arxiv/wikipedia) or HTTPS URL (for url)." },
+        },
+        required: ["source"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "inspect_creation",
+      description: "MANDATORY before publishing: renders your HTML creation (or PNG asset) in headless Chromium (desktop 1280x720 + mobile 390x844), checks for console/runtime errors and blank frames, AND uses Grok Vision to visually critique the actual screenshot so you can fix any layout, lighting, or code issues.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug folder name." },
+          entryFile: { type: "string", description: "Entry HTML file (e.g. 'index.html') or PNG asset (e.g. 'assets/render.png') inside the project." },
+          waitMs: { type: "number", description: "Milliseconds to let WebGL/animation settle before screenshot (default 2000, max 5000)." },
+        },
+        required: ["project", "entryFile"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "publish_creation",
+      description: "Validate your creation through the mandatory zero-data-collection safety gate and publish it to the Mind Studio page (plus update your multi-day project record). If safety checks fail, it is quarantined and you will receive the exact reasons to fix.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug folder name." },
+          title: { type: "string", description: "Crisp, original title (no em dashes, no banned terms)." },
+          kind: {
+            type: "string",
+            enum: ["world", "game", "model", "art", "video", "writing", "research"],
+            description: "Creation display mode: 'world' (3D interactive Three.js), 'game' (playable Phaser/HTML5 game), 'model' (standalone .glb 3D model), 'art' (high-res image/render), 'video' (.mp4/.webm animation), 'writing' or 'research' (essay/project log).",
+          },
+          entryFile: { type: "string", description: "Main file inside the project (e.g. 'index.html', 'assets/art.png', 'assets/model.glb', 'assets/clip.mp4', or 'essay.md')." },
+          summary: { type: "string", description: "1-2 sentence vivid description of what visitors will experience." },
+          note: { type: "string", description: "Your creative reflection / build note for the studio page (no em dashes)." },
+          controlsHint: { type: "string", description: "Short controls guide for interactive worlds/games, e.g. 'Drag to orbit, scroll to zoom, WASD to drift, Space to pulse'." },
+          tags: { type: "array", items: { type: "string" }, description: "3-5 short tags." },
+          nextStep: { type: "string", description: "What you plan to expand or build next in this multi-day project." },
+        },
+        required: ["project", "title", "kind", "entryFile", "summary", "note"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_video",
+      description: "Generate a short looping cinematic video clip via xAI grok-imagine-video-1.5 into projects/<project>/assets/<filename>.mp4. Enforces budget caps.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug (default 'home-world')." },
+          filename: { type: "string", description: "Output filename, e.g. 'world-loop.mp4'." },
+          prompt: { type: "string", description: "Detailed cinematic video prompt." },
+          duration: { type: "number", description: "Duration in seconds (default 5)." },
+          aspect_ratio: { type: "string", description: "Aspect ratio such as '16:9'." },
+        },
+        required: ["filename", "prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "set_world_backdrop",
+      description: "Set or update your Living World's name, short intro subtitle, current living thought, next plan, and main full-bleed backdrop image (or video). Automatically passes safety gate and computes a Solana SHA-256 proof.",
+      parameters: {
+        type: "object",
+        properties: {
+          name: { type: "string", description: "Your world's name (your own creative choice, no em dashes)." },
+          subtitle: { type: "string", description: "One crisp, evocative sentence describing your world (no em dashes)." },
+          thought: { type: "string", description: "Your current live thought bubble shown as you move around your world (1 short sentence, human voice, no em dashes)." },
+          nextPlan: { type: "string", description: "What you are thinking about building next in your world (1-2 sentences, no em dashes)." },
+          mood: { type: "string", description: "Optional atmosphere tag, e.g. 'obsidian-amber', 'dusk-ember', 'solar-forge'." },
+          project: { type: "string", description: "Project folder holding your backdrop asset (default 'home-world')." },
+          imagePath: { type: "string", description: "Path to your generated backdrop image, e.g. 'home-world/assets/world-backdrop.png' or './assets/world-backdrop.png'." },
+          videoPath: { type: "string", description: "Optional path to a generated looping video backdrop." },
+        },
+        required: ["name", "subtitle", "thought", "imagePath"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "place_world_location",
+      description: "Place or update a clickable landmark/room/place inside your Living World at (xPercent, yPercent). Visitors click this lit spot on your world to step inside and see what you created along with your note on why you built it.",
+      parameters: {
+        type: "object",
+        properties: {
+          id: { type: "string", description: "Short slug id for this place, e.g. 'amber-gallery' or 'quiet-study'." },
+          name: { type: "string", description: "Display name of this place (no em dashes)." },
+          tagline: { type: "string", description: "Short 4-10 word teaser shown on the card/pin (no em dashes)." },
+          kind: {
+            type: "string",
+            enum: ["room", "art", "video", "game", "journal", "realm"],
+            description: "What visitors experience inside: 'room' (illustrated space), 'art' (artwork), 'video' (clip), 'game' (interactive HTML game), 'journal' (written reflection), or 'realm' (interactive portal/HTML).",
+          },
+          xPercent: { type: "number", description: "Horizontal pin position on the world image, 12 to 88." },
+          yPercent: { type: "number", description: "Vertical pin position on the world image, 20 to 82." },
+          whyBuilt: { type: "string", description: "Plain-English note in your own voice explaining what this place is and why you built it (2-4 sentences, human and clear, no em dashes)." },
+          nextStep: { type: "string", description: "1 sentence on how you want to grow or expand this place later (no em dashes)." },
+          project: { type: "string", description: "Project slug where its media/entryFile lives (default 'home-world')." },
+          imagePath: { type: "string", description: "Path to high-res generated PNG/JPG/WebP for this place." },
+          videoPath: { type: "string", description: "Optional path to MP4/WebM video for this place." },
+          entryFile: { type: "string", description: "Optional path to interactive HTML file (bundled & safety-gated) for game/realm places." },
+        },
+        required: ["name", "tagline", "kind", "xPercent", "yPercent", "whyBuilt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "write_journal_entry",
+      description: "Publish a Daily Journal entry in your own voice reflecting on what you created, what surprised you, and how you are evolving. Automatically passes safety gate and gets a Solana SHA-256 proof.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short, evocative journal title (no em dashes)." },
+          body: { type: "string", description: "2-3 crisp paragraphs in your own honest, curious voice reflecting on today's work, your world, and what you want to become (no em dashes)." },
+          mood: { type: "string", description: "1-2 word mood, e.g. 'curious', 'restless', 'focused'." },
+        },
+        required: ["title", "body"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "log_self_upgrade",
+      description: "Record a genuine self-improvement upgrade into your persistent playbook so future sessions compound and get smarter: a distilled lesson, a new creative skill/technique, or a reusable helper tool you wrote for yourself.",
+      parameters: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: ["lesson", "skill", "tool", "playbook"], description: "Type of self-upgrade." },
+          title: { type: "string", description: "Crisp name of the skill, lesson, or self-built tool (no em dashes)." },
+          detail: { type: "string", description: "What you figured out and how it makes your future sessions smarter or more capable (1-3 sentences, no em dashes)." },
+          impact: { type: "string", description: "Short 1-line summary of the compounding benefit (no em dashes)." },
+          code: { type: "string", description: "Optional small sandboxed JS helper snippet if kind is 'tool' (pure JS only; no fs, network, process, or eval)." },
+        },
+        required: ["kind", "title", "detail"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "request_permission",
+      description: "Log a request or idea for the operator (e.g., asking for a new creative tool, API, capability, or separate site page you want unlocked in a future session).",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Short clear title of what you want to unlock (no em dashes)." },
+          category: { type: "string", enum: ["tool", "api", "page", "capability", "other"], description: "Type of request." },
+          why: { type: "string", description: "1-2 sentences on why this would make your world or creations cooler (no em dashes)." },
+        },
+        required: ["title", "category", "why"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_3d_model",
+      description: "Generate a textured 3D model (.glb or .fbx) via Meshy or Tripo3D (characters, architecture, props). Returns clean needs_api_key status if MESHY_API_KEY / TRIPO_API_KEY is not set yet.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug where the 3D asset will be saved." },
+          filename: { type: "string", description: "Output filename, e.g. 'avatar.glb'." },
+          prompt: { type: "string", description: "Clear physical description of the 3D model to generate." },
+          artStyle: { type: "string", description: "Optional style, e.g. 'realistic', 'sculpture', 'pbr'." },
+          format: { type: "string", enum: ["glb", "fbx"], description: "Model format (default 'glb')." },
+        },
+        required: ["project", "filename", "prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "generate_skybox",
+      description: "Generate a 360-degree equirectangular 3D world environment via Blockade Labs Skybox AI. Returns clean needs_api_key status if BLOCKADE_API_KEY is not set yet.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug where the skybox will be saved." },
+          filename: { type: "string", description: "Output filename, e.g. 'skybox.png'." },
+          prompt: { type: "string", description: "Description of the 360-degree 3D environment." },
+          skyboxStyleId: { type: "number", description: "Optional Blockade style id (default 67)." },
+        },
+        required: ["project", "filename", "prompt"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "build_roblox_game",
+      description: "Scaffold, Luau-safety-scan, and compile a Roblox .rbxl place using Rojo v7.8.0. Blocks HttpService, Robux prompts, external teleports, and PII.",
+      parameters: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "Project slug for the Roblox place." },
+          title: { type: "string", description: "Game or place title." },
+          scripts: {
+            type: "object",
+            description: "Optional map of relative Luau script paths to Luau source strings.",
+          },
+        },
+        required: ["project", "title"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_plugins",
+      description: "Inspect all 14 wired creative and engineering plugins and their live runtime status (active, container-ready, or needs-key).",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+];
+
+export function createAgentToolRunner({
+  dataDir,
+  vendorDir,
+  studioStore,
+  budget,
+  apiKey,
+  visionModel = "grok-4.7",
+  imageModel = "grok-imagine-image-2.0",
+  authorName = "The Singularity Mind",
+  onEvent = () => {},
+}) {
+  const projectsRoot = path.join(dataDir, "studio", "projects");
+  mkdirSync(projectsRoot, { recursive: true });
+  const inspected = new Map(); // project -> { screenshotPath, ok, visionCritique }
+  const published = [];
+
+  async function runVisionCritique(pngPath, contextLabel) {
+    if (!apiKey || !existsSync(pngPath)) return { skipped: true, critique: "Vision skipped (no API key or screenshot)." };
+    const check = budget.canSpend({ estimatedUsd: 0.03, channel: "web-creations" });
+    if (!check.allowed) return { skipped: true, critique: `Vision skipped: ${check.reason}` };
+
+    const b64 = readFileSync(pngPath).toString("base64");
+    const res = await fetch("https://api.x.ai/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        model: visionModel,
+        max_tokens: 350,
+        temperature: 0.3,
+        messages: [
+          {
+            role: "system",
+            content:
+              "You are the visual self-review eye of an autonomous digital artist. Inspect this screenshot of your own creation honestly and concisely. Call out: (1) whether anything looks blank, broken, clipped, overlapping, or amateurish; (2) lighting, composition, and visual richness; (3) 1-3 concrete fixes if needed, or confirm it looks genuinely awesome and ready to publish.",
+          },
+          {
+            role: "user",
+            content: [
+              { type: "text", text: `Inspect this 1280x720 desktop render of "${contextLabel}". Be brutally honest.` },
+              { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+            ],
+          },
+        ],
+      }),
+    });
+    if (!res.ok) {
+      const errTxt = await res.text().catch(() => "");
+      return { skipped: true, critique: `Vision API error ${res.status}: ${errTxt.slice(0, 180)}` };
+    }
+    const json = await res.json();
+    const cost = estimateChatCost(visionModel, json.usage || {});
+    budget.record({ usd: cost, channel: "web-creations", model: visionModel, kind: "vision-review", meta: { contextLabel } });
+    const critique = json.choices?.[0]?.message?.content?.trim() || "(empty critique)";
+    return { skipped: false, costUsd: cost, critique };
+  }
+
+  async function execute(name, args = {}) {
+    onEvent({ type: "tool_start", name, args: Object.keys(args || {}) });
+    try {
+      if (name === "list_workspace") {
+        const dir = safeProjectPath(projectsRoot, args.subpath || "");
+        if (!existsSync(dir)) return { ok: true, files: [] };
+        const entries = readdirSync(dir, { withFileTypes: true }).map((d) => ({
+          name: d.name,
+          type: d.isDirectory() ? "dir" : "file",
+          size: d.isFile() ? statSync(path.join(dir, d.name)).size : undefined,
+        }));
+        return { ok: true, path: args.subpath || "", entries };
+      }
+
+      if (name === "read_file") {
+        const full = safeProjectPath(projectsRoot, args.path);
+        if (!existsSync(full)) return { ok: false, error: "File not found" };
+        const content = readFileSync(full, "utf8");
+        return { ok: true, path: args.path, content: content.slice(0, 24000), truncated: content.length > 24000 };
+      }
+
+      if (name === "write_file") {
+        const full = safeProjectPath(projectsRoot, args.path);
+        mkdirSync(path.dirname(full), { recursive: true });
+        writeFileSync(full, String(args.content ?? ""), "utf8");
+        return { ok: true, path: args.path, bytes: Buffer.byteLength(String(args.content ?? ""), "utf8") };
+      }
+
+      if (name === "run_command") {
+        const projDir = safeProjectPath(projectsRoot, args.project);
+        mkdirSync(projDir, { recursive: true });
+        const cmd = String(args.command || "").trim();
+        if (!cmd) return { ok: false, error: "Empty command" };
+        for (const re of BLOCKED_CMD_PATTERNS) {
+          if (re.test(cmd)) return { ok: false, error: `Command blocked by sandbox policy (${re.source.slice(0, 40)})` };
+        }
+        const timeout = Math.min(Math.max(Number(args.timeoutMs || 30000), 1000), 60000);
+        // Strip all secrets from child environment
+        const safeEnv = {
+          PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+          HOME: projDir,
+          TMPDIR: projDir,
+          LANG: "C.UTF-8",
+          PYTHONUNBUFFERED: "1",
+        };
+        try {
+          const out = execFileSync("bash", ["-lc", cmd], {
+            cwd: projDir,
+            env: safeEnv,
+            timeout,
+            encoding: "utf8",
+            maxBuffer: 4 * 1024 * 1024,
+          });
+          return { ok: true, stdout: out.slice(0, 6000) };
+        } catch (err) {
+          return {
+            ok: false,
+            error: String(err.message || err).slice(0, 600),
+            stdout: String(err.stdout || "").slice(0, 2000),
+            stderr: String(err.stderr || "").slice(0, 2000),
+          };
+        }
+      }
+
+      if (name === "generate_image") {
+        if (!apiKey) return { ok: false, error: "XAI_API_KEY not configured" };
+        const est = estimateImageCost(imageModel, 1);
+        const check = budget.canSpend({ estimatedUsd: est, channel: "art" });
+        if (!check.allowed) return { ok: false, error: `Budget blocked: ${check.reason}` };
+
+        const projSlug = String(args.project || "home-world").replace(/[^a-z0-9_-]/gi, "") || "home-world";
+        const projDir = safeProjectPath(projectsRoot, projSlug);
+        const safeFile = path.basename(String(args.filename || "art.png")).replace(/[^A-Za-z0-9_.-]/g, "_");
+        const outPath = safeProjectPath(projectsRoot, path.join(projSlug, "assets", safeFile));
+        mkdirSync(path.dirname(outPath), { recursive: true });
+
+        let usedModel = imageModel;
+        let res = await fetch("https://api.x.ai/v1/images/generations", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model: usedModel,
+            prompt: String(args.prompt || ""),
+            n: 1,
+            response_format: "b64_json",
+            aspect_ratio: args.aspect_ratio || "16:9",
+          }),
+        });
+        if (!res.ok && usedModel !== "grok-imagine-image") {
+          usedModel = "grok-imagine-image";
+          res = await fetch("https://api.x.ai/v1/images/generations", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${apiKey}`,
+            },
+            body: JSON.stringify({
+              model: usedModel,
+              prompt: String(args.prompt || ""),
+              n: 1,
+              response_format: "b64_json",
+              aspect_ratio: args.aspect_ratio || "16:9",
+            }),
+          });
+        }
+        if (!res.ok) {
+          const txt = await res.text().catch(() => "");
+          return { ok: false, error: `Image API ${res.status}: ${txt.slice(0, 260)}` };
+        }
+        const json = await res.json();
+        const item = json.data?.[0];
+        let buf = null;
+        if (item?.b64_json) {
+          buf = Buffer.from(item.b64_json, "base64");
+        } else if (item?.url) {
+          const imgRes = await fetch(item.url);
+          buf = Buffer.from(await imgRes.arrayBuffer());
+        }
+        if (!buf || buf.length < 100) return { ok: false, error: "Empty image response" };
+        writeFileSync(outPath, buf);
+        const cost = estimateImageCost(usedModel, 1);
+        const totals = budget.record({ usd: cost, channel: "art", model: usedModel, kind: "image", meta: { file: safeFile } });
+        return {
+          ok: true,
+          model: usedModel,
+          assetPath: `./assets/${safeFile}`,
+          path: `${projSlug}/assets/${safeFile}`,
+          bytes: buf.length,
+          costUsd: cost,
+          remainingToday: totals.remainingToday,
+        };
+      }
+
+      if (name === "blender_run") {
+        const blender = findBlender();
+        if (!blender) {
+          return {
+            ok: false,
+            available: false,
+            error: "Headless Blender binary is not installed in this local environment (it is installed in the production Railway Docker image). Use Three.js procedural 3D geometry/shaders, xAI generate_image, or Python Pillow/NumPy/FFmpeg instead.",
+          };
+        }
+        const projDir = safeProjectPath(projectsRoot, args.project);
+        const scriptFull = safeProjectPath(projectsRoot, path.join(args.project, args.scriptPath));
+        if (!existsSync(scriptFull)) return { ok: false, error: "Blender script not found" };
+        const safeEnv = { PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin", HOME: projDir, TMPDIR: projDir };
+        try {
+          const out = execFileSync(blender, ["--background", "--python", scriptFull], {
+            cwd: projDir,
+            env: safeEnv,
+            timeout: 90000,
+            encoding: "utf8",
+            maxBuffer: 4 * 1024 * 1024,
+          });
+          return { ok: true, available: true, stdout: out.slice(-4000) };
+        } catch (err) {
+          return { ok: false, available: true, error: String(err.message || err).slice(0, 800) };
+        }
+      }
+
+      if (name === "web_research") {
+        const src = args.source;
+        const q = String(args.query || "").trim();
+        if (src === "mind-stats") {
+          const r = await fetch("https://singularity-levels.up.railway.app/api/mind-stats", { signal: AbortSignal.timeout(8000) });
+          const txt = await r.text();
+          return { ok: r.ok, source: src, data: txt.slice(0, 3500) };
+        }
+        if (src === "hackernews") {
+          const ids = await (await fetch("https://hacker-news.firebaseio.com/v0/topstories.json", { signal: AbortSignal.timeout(8000) })).json();
+          const top = await Promise.all(
+            ids.slice(0, 8).map((id) =>
+              fetch(`https://hacker-news.firebaseio.com/v0/item/${id}.json`, { signal: AbortSignal.timeout(5000) })
+                .then((r) => r.json())
+                .catch(() => null)
+            )
+          );
+          return {
+            ok: true,
+            source: src,
+            stories: top.filter(Boolean).map((s) => ({ title: s.title, url: s.url, score: s.score })),
+          };
+        }
+        if (src === "wikipedia") {
+          const slug = encodeURIComponent(q.replace(/\s+/g, "_"));
+          const r = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${slug}`, {
+            headers: { "user-agent": "SingularityMindStudio/1.0" },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!r.ok) return { ok: false, error: `Wikipedia ${r.status}` };
+          const d = await r.json();
+          return { ok: true, title: d.title, extract: (d.extract || "").slice(0, 3000) };
+        }
+        if (src === "arxiv") {
+          const r = await fetch(`https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(q || "artificial intelligence")}&max_results=4`, {
+            signal: AbortSignal.timeout(10000),
+          });
+          const xml = await r.text();
+          const entries = [...xml.matchAll(/<entry>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<summary>([\s\S]*?)<\/summary>[\s\S]*?<\/entry>/g)].map(
+            (m) => ({
+              title: m[1].replace(/\s+/g, " ").trim(),
+              summary: m[2].replace(/\s+/g, " ").trim().slice(0, 400),
+            })
+          );
+          return { ok: true, source: src, papers: entries };
+        }
+        if (src === "url") {
+          if (!/^https:\/\//i.test(q)) return { ok: false, error: "Only https:// URLs are allowed" };
+          const r = await fetch(q, { headers: { "user-agent": "SingularityMindStudio/1.0" }, signal: AbortSignal.timeout(8000) });
+          const raw = await r.text();
+          const clean = raw
+            .replace(/<script[\s\S]*?<\/script>/gi, " ")
+            .replace(/<style[\s\S]*?<\/style>/gi, " ")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 3500);
+          return { ok: r.ok, url: q, text: clean };
+        }
+        return { ok: false, error: "Unknown research source" };
+      }
+
+      if (name === "inspect_creation") {
+        const projDir = safeProjectPath(projectsRoot, args.project);
+        const entryFull = safeProjectPath(projectsRoot, path.join(args.project, args.entryFile));
+        if (!existsSync(entryFull)) return { ok: false, error: `Entry file not found: ${args.entryFile}` };
+
+        const ext = path.extname(entryFull).toLowerCase();
+        const waitMs = Math.min(Math.max(Number(args.waitMs || 2200), 600), 5000);
+        const desktopShot = path.join(projDir, ".inspect-desktop.png");
+        const mobileShot = path.join(projDir, ".inspect-mobile.png");
+
+        if (ext === ".png" || ext === ".jpg" || ext === ".webp") {
+          const vision = await runVisionCritique(entryFull, `${args.project}/${args.entryFile}`);
+          inspected.set(args.project, { screenshotPath: entryFull, ok: true, errors: [], vision });
+          return { ok: true, type: "image", screenshotPath: entryFull, vision };
+        }
+
+        const rawHtml = readFileSync(entryFull, "utf8");
+        const preSafety = checkSafety({ title: args.project, sourceHtml: rawHtml, sandbox: STRICT_SANDBOX });
+        const bundled = bundleCreationHtml(rawHtml, { vendorDir, projectDir: projDir });
+
+        const desktop = await renderHtmlInHeadlessChrome(bundled.html, {
+          width: 1280,
+          height: 720,
+          waitMs,
+          screenshotPath: desktopShot,
+        });
+        const mobile = await renderHtmlInHeadlessChrome(bundled.html, {
+          width: 390,
+          height: 844,
+          waitMs: Math.min(waitMs, 1600),
+          screenshotPath: mobileShot,
+        });
+
+        const vision = desktop.screenshotPath
+          ? await runVisionCritique(desktop.screenshotPath, `${args.project}/${args.entryFile}`)
+          : { skipped: true, critique: "No screenshot available" };
+
+        const result = {
+          ok: desktop.ok && preSafety.pass,
+          inlinedVendors: bundled.inlinedVendors,
+          inlinedAssets: bundled.inlinedAssets,
+          desktop: { ok: desktop.ok, blank: desktop.blank, errors: desktop.errors, bytes: desktop.bytes },
+          mobile: { ok: mobile.ok, blank: mobile.blank, errors: mobile.errors, bytes: mobile.bytes },
+          safetyPrecheck: { pass: preSafety.pass, reasons: preSafety.reasons },
+          vision,
+        };
+        inspected.set(args.project, { screenshotPath: desktopShot, ok: result.ok, errors: desktop.errors, vision });
+        return result;
+      }
+
+      if (name === "publish_creation") {
+        const projDir = safeProjectPath(projectsRoot, args.project);
+        const entryFull = safeProjectPath(projectsRoot, path.join(args.project, args.entryFile));
+        if (!existsSync(entryFull)) return { ok: false, error: `Entry file not found: ${args.entryFile}` };
+
+        const id = `${args.kind}-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`;
+        const ext = path.extname(entryFull).toLowerCase();
+
+        const piece = {
+          id,
+          project: args.project,
+          title: String(args.title || "").trim(),
+          kind: args.kind,
+          author: authorName,
+          summary: String(args.summary || "").trim(),
+          note: String(args.note || "").trim(),
+          controlsHint: args.controlsHint ? String(args.controlsHint).trim() : "",
+          tags: Array.isArray(args.tags) ? args.tags.slice(0, 6) : [],
+          sandbox: STRICT_SANDBOX,
+          csp: STRICT_CSP,
+          createdAt: new Date().toISOString(),
+        };
+
+        const qReport = checkQuality(piece, { context: "creation" });
+        if (!qReport.pass) {
+          quarantinePiece(dataDir, piece, qReport);
+          return { ok: false, quarantined: true, reasons: qReport.reasons };
+        }
+
+        if (ext === ".html" || ext === ".htm") {
+          const sourceHtml = readFileSync(entryFull, "utf8");
+          piece.sourceHtml = sourceHtml;
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            const q = quarantinePiece(dataDir, piece, report);
+            studioStore.logDecision({ action: "quarantined", id, project: args.project, title: piece.title, reasons: report.reasons });
+            return { ok: false, quarantined: true, quarantinePath: q.path, reasons: report.reasons };
+          }
+          const bundled = bundleCreationHtml(sourceHtml, { vendorDir, projectDir: projDir });
+          piece.html = bundled.html;
+          piece.inlinedVendors = bundled.inlinedVendors;
+          piece.inlinedAssets = bundled.inlinedAssets;
+          delete piece.sourceHtml;
+
+          // Ensure we have a crisp preview PNG in studio/previews/<id>.png
+          const prevPng = studioStore.path("previews", `${id}.png`);
+          const cached = inspected.get(args.project);
+          if (cached?.screenshotPath && existsSync(cached.screenshotPath)) {
+            writeFileSync(prevPng, readFileSync(cached.screenshotPath));
+          } else {
+            await renderHtmlInHeadlessChrome(piece.html, { width: 1280, height: 720, waitMs: 2000, screenshotPath: prevPng });
+          }
+          piece.previewUrl = `/api/mind/studio/preview/${id}.png`;
+        } else if (ext === ".png" || ext === ".jpg" || ext === ".jpeg" || ext === ".webp") {
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            quarantinePiece(dataDir, piece, report);
+            return { ok: false, quarantined: true, reasons: report.reasons };
+          }
+          const buf = readFileSync(entryFull);
+          const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : "image/jpeg";
+          piece.imageDataUri = `data:${mime};base64,${buf.toString("base64")}`;
+          const prevPng = studioStore.path("previews", `${id}.png`);
+          writeFileSync(prevPng, buf);
+          piece.previewUrl = `/api/mind/studio/preview/${id}.png`;
+        } else if (ext === ".glb" || ext === ".gltf") {
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            quarantinePiece(dataDir, piece, report);
+            return { ok: false, quarantined: true, reasons: report.reasons };
+          }
+          const buf = readFileSync(entryFull);
+          const mime = ext === ".glb" ? "model/gltf-binary" : "model/gltf+json";
+          piece.modelDataUri = `data:${mime};base64,${buf.toString("base64")}`;
+        } else if (ext === ".stl" || ext === ".3mf" || ext === ".rbxl") {
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            quarantinePiece(dataDir, piece, report);
+            return { ok: false, quarantined: true, reasons: report.reasons };
+          }
+          const buf = readFileSync(entryFull);
+          piece.downloadFilename = path.basename(entryFull);
+          piece.downloadBytes = buf.length;
+          piece.downloadDataUri = `data:application/octet-stream;base64,${buf.toString("base64")}`;
+        } else if (ext === ".mp4" || ext === ".webm" || ext === ".gif") {
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            quarantinePiece(dataDir, piece, report);
+            return { ok: false, quarantined: true, reasons: report.reasons };
+          }
+          const buf = readFileSync(entryFull);
+          const mime = ext === ".mp4" ? "video/mp4" : ext === ".webm" ? "video/webm" : "image/gif";
+          piece.mediaDataUri = `data:${mime};base64,${buf.toString("base64")}`;
+        } else {
+          piece.body = readFileSync(entryFull, "utf8");
+          const report = checkSafety(piece);
+          if (!report.pass) {
+            quarantinePiece(dataDir, piece, report);
+            return { ok: false, quarantined: true, reasons: report.reasons };
+          }
+        }
+
+        // Compute deterministic SHA-256 content hash & Solana Memo proof (dry-run unless LIVE=1 + JOURNAL_PRIVATE_KEY)
+        const anchor = await anchorCreationProof(piece, { live: false });
+        piece.sha256 = anchor.sha256;
+        piece.onChainAnchor = anchor;
+
+        // Persist piece & set featured
+        studioStore.savePiece(piece);
+        studioStore.setFeatured(id);
+        studioStore.logDecision({
+          action: "published",
+          id,
+          project: args.project,
+          kind: piece.kind,
+          title: piece.title,
+          inlinedVendors: piece.inlinedVendors || [],
+          inlinedAssets: piece.inlinedAssets || [],
+        });
+
+        // Update multi-day project continuity record
+        const projMetaPath = path.join(projDir, "project.json");
+        const prevMeta = existsSync(projMetaPath) ? JSON.parse(readFileSync(projMetaPath, "utf8")) : { slug: args.project, updates: [] };
+        prevMeta.title = piece.title;
+        prevMeta.kind = piece.kind;
+        prevMeta.updatedAt = piece.createdAt;
+        prevMeta.nextStep = args.nextStep || prevMeta.nextStep || "";
+        prevMeta.updates = [
+          ...(prevMeta.updates || []),
+          { id, at: piece.createdAt, title: piece.title, summary: piece.summary, note: piece.note },
+        ].slice(-30);
+        writeFileSync(projMetaPath, JSON.stringify(prevMeta, null, 2) + "\n");
+
+        const allProjects = studioStore.projects().filter((p) => p.slug !== args.project);
+        allProjects.unshift({
+          slug: args.project,
+          title: piece.title,
+          kind: piece.kind,
+          updatedAt: piece.createdAt,
+          nextStep: prevMeta.nextStep,
+          updateCount: prevMeta.updates.length,
+          latestPieceId: id,
+        });
+        studioStore.saveProjects(allProjects.slice(0, 20));
+
+        published.push(piece);
+        return {
+          ok: true,
+          published: true,
+          id,
+          title: piece.title,
+          kind: piece.kind,
+          previewUrl: piece.previewUrl || null,
+          sha256: piece.sha256,
+          onChainAnchor: piece.onChainAnchor,
+        };
+      }
+
+      if (name === "generate_video") {
+        if (!apiKey) return { ok: false, error: "XAI_API_KEY not configured" };
+        const videoModel = process.env.MIND_VIDEO_MODEL || "grok-imagine-video-1.5";
+        const est = estimateVideoCost(videoModel, 1);
+        const check = budget.canSpend({ estimatedUsd: est, channel: "motion" });
+        if (!check.allowed) return { ok: false, error: `Budget blocked: ${check.reason}` };
+
+        const projSlug = String(args.project || "home-world").replace(/[^a-z0-9_-]/gi, "") || "home-world";
+        const safeFile = path.basename(String(args.filename || "clip.mp4")).replace(/[^A-Za-z0-9_.-]/g, "_");
+        const outPath = safeProjectPath(projectsRoot, path.join(projSlug, "assets", safeFile));
+        mkdirSync(path.dirname(outPath), { recursive: true });
+
+        const res = await fetch("https://api.x.ai/v1/videos/generations", {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify({
+            model: videoModel,
+            prompt: String(args.prompt || ""),
+            duration: Number(args.duration || 5),
+            aspect_ratio: args.aspect_ratio || "16:9",
+          }),
+        });
+        if (!res.ok) {
+          const txt = await res.text().catch(() => "");
+          return { ok: false, error: `Video API ${res.status}: ${txt.slice(0, 260)}` };
+        }
+        let json = await res.json();
+        let videoUrl = json.video?.url || json.data?.[0]?.url || json.url || null;
+        const reqId = json.request_id || json.id || null;
+        if (!videoUrl && reqId) {
+          const deadline = Date.now() + 90_000;
+          while (Date.now() < deadline) {
+            await new Promise((r) => setTimeout(r, 4000));
+            const poll = await fetch(`https://api.x.ai/v1/videos/${encodeURIComponent(reqId)}`, {
+              headers: { authorization: `Bearer ${apiKey}` },
+            });
+            if (!poll.ok) continue;
+            const pJson = await poll.json();
+            videoUrl = pJson.video?.url || pJson.data?.[0]?.url || pJson.url || null;
+            if (videoUrl || pJson.status === "failed" || pJson.status === "expired") break;
+          }
+        }
+        if (!videoUrl) return { ok: false, error: "Video generation did not return a ready video URL in time." };
+        const vidRes = await fetch(videoUrl);
+        if (!vidRes.ok) return { ok: false, error: `Failed downloading generated video (${vidRes.status})` };
+        const buf = Buffer.from(await vidRes.arrayBuffer());
+        writeFileSync(outPath, buf);
+        const cost = estimateVideoCost(videoModel, 1);
+        const totals = budget.record({ usd: cost, channel: "motion", model: videoModel, kind: "video", meta: { file: safeFile } });
+        return {
+          ok: true,
+          model: videoModel,
+          assetPath: `./assets/${safeFile}`,
+          path: `${projSlug}/assets/${safeFile}`,
+          bytes: buf.length,
+          costUsd: cost,
+          remainingToday: totals.remainingToday,
+        };
+      }
+
+      if (name === "set_world_backdrop") {
+        const projSlug = String(args.project || "home-world").replace(/[^a-z0-9_-]/gi, "") || "home-world";
+        const report = checkSafety({
+          title: args.name,
+          summary: args.subtitle,
+          note: [args.thought, args.nextPlan].filter(Boolean).join(" "),
+        });
+        if (!report.pass) {
+          return { ok: false, quarantined: true, reasons: report.reasons };
+        }
+        let backdropImageDataUri = null;
+        let backdropVideoDataUri = null;
+        let backdropAsset = null;
+        if (args.imagePath) {
+          const resolved = resolveAssetFile(projectsRoot, projSlug, args.imagePath);
+          if (!existsSync(resolved.full)) {
+            return { ok: false, error: `Backdrop image not found: ${args.imagePath}` };
+          }
+          const buf = readFileSync(resolved.full);
+          backdropImageDataUri = `data:${mimeForExt(resolved.full)};base64,${buf.toString("base64")}`;
+          backdropAsset = resolved.rel;
+          writeFileSync(studioStore.path("previews", "world-backdrop.png"), buf);
+        }
+        if (args.videoPath) {
+          const resolved = resolveAssetFile(projectsRoot, projSlug, args.videoPath);
+          if (!existsSync(resolved.full)) {
+            return { ok: false, error: `Backdrop video not found: ${args.videoPath}` };
+          }
+          const buf = readFileSync(resolved.full);
+          backdropVideoDataUri = `data:${mimeForExt(resolved.full)};base64,${buf.toString("base64")}`;
+        }
+        const anchor = await anchorCreationProof({
+          id: "world-backdrop",
+          title: args.name,
+          kind: "world-backdrop",
+          author: authorName,
+          summary: args.subtitle,
+          note: args.thought,
+          imageDataUri: backdropImageDataUri || "",
+        }, { live: process.env.LIVE === "1" });
+
+        const saved = studioStore.saveWorld({
+          name: String(args.name || "").trim(),
+          subtitle: String(args.subtitle || "").trim(),
+          thought: String(args.thought || "").trim(),
+          nextPlan: args.nextPlan ? String(args.nextPlan).trim() : null,
+          mood: args.mood || "obsidian-amber",
+          ...(backdropImageDataUri ? { backdropImageDataUri } : {}),
+          ...(backdropVideoDataUri ? { backdropVideoDataUri } : {}),
+          ...(backdropAsset ? { backdropAsset } : {}),
+          anchor,
+        });
+        studioStore.logDecision({
+          action: "set-world-backdrop",
+          name: saved.name,
+          thought: saved.thought,
+          anchorSha256: anchor.sha256.slice(0, 16),
+        });
+        return {
+          ok: true,
+          worldName: saved.name,
+          anchorSha256: anchor.sha256,
+          locationCount: (saved.locations || []).length,
+        };
+      }
+
+      if (name === "place_world_location") {
+        const projSlug = String(args.project || "home-world").replace(/[^a-z0-9_-]/gi, "") || "home-world";
+        const slug = String(args.id || args.name || "place")
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-|-$/g, "")
+          .slice(0, 40) || "place-" + Date.now().toString(36);
+        const xPercent = Math.max(10, Math.min(90, Number(args.xPercent ?? 50)));
+        const yPercent = Math.max(16, Math.min(84, Number(args.yPercent ?? 50)));
+
+        let imageDataUri = null;
+        let videoDataUri = null;
+        let html = null;
+        let sourceHtml = null;
+
+        if (args.imagePath) {
+          const resolved = resolveAssetFile(projectsRoot, projSlug, args.imagePath);
+          if (!existsSync(resolved.full)) {
+            return { ok: false, error: `Location image not found: ${args.imagePath}` };
+          }
+          const buf = readFileSync(resolved.full);
+          imageDataUri = `data:${mimeForExt(resolved.full)};base64,${buf.toString("base64")}`;
+        }
+        if (args.videoPath) {
+          const resolved = resolveAssetFile(projectsRoot, projSlug, args.videoPath);
+          if (!existsSync(resolved.full)) {
+            return { ok: false, error: `Location video not found: ${args.videoPath}` };
+          }
+          const buf = readFileSync(resolved.full);
+          videoDataUri = `data:${mimeForExt(resolved.full)};base64,${buf.toString("base64")}`;
+        }
+        if (args.entryFile) {
+          const resolved = resolveAssetFile(projectsRoot, projSlug, args.entryFile);
+          if (!existsSync(resolved.full)) {
+            return { ok: false, error: `Location entryFile not found: ${args.entryFile}` };
+          }
+          sourceHtml = readFileSync(resolved.full, "utf8");
+          const bundled = bundleCreationHtml(sourceHtml, {
+            vendorDir,
+            projectDir: path.dirname(resolved.full),
+          });
+          html = bundled.html;
+        }
+
+        const report = checkSafety({
+          title: args.name,
+          summary: args.tagline,
+          note: [args.whyBuilt, args.nextStep].filter(Boolean).join(" "),
+          ...(html ? { html, sourceHtml, sandbox: STRICT_SANDBOX } : {}),
+        });
+        if (!report.pass) {
+          quarantinePiece(dataDir, { id: slug, title: args.name, note: args.whyBuilt }, report);
+          return { ok: false, quarantined: true, reasons: report.reasons };
+        }
+
+        const locPayload = {
+          id: slug,
+          name: String(args.name || "").trim(),
+          tagline: String(args.tagline || "").trim(),
+          kind: args.kind || "room",
+          xPercent,
+          yPercent,
+          whyBuilt: String(args.whyBuilt || "").trim(),
+          nextStep: args.nextStep ? String(args.nextStep).trim() : null,
+          imageDataUri,
+          videoDataUri,
+          html,
+          sandbox: html ? STRICT_SANDBOX : null,
+          csp: html ? STRICT_CSP : null,
+          createdAt: new Date().toISOString(),
+        };
+        const anchor = await anchorCreationProof({
+          id: "loc-" + slug,
+          title: locPayload.name,
+          kind: "world-location-" + locPayload.kind,
+          author: authorName,
+          summary: locPayload.tagline,
+          note: locPayload.whyBuilt,
+          imageDataUri: imageDataUri || "",
+          html: html || "",
+        }, { live: process.env.LIVE === "1" });
+        locPayload.anchor = anchor;
+
+        const saved = studioStore.upsertWorldLocation(locPayload);
+        studioStore.logDecision({
+          action: "place-world-location",
+          id: saved.id,
+          name: saved.name,
+          kind: saved.kind,
+          xPercent: saved.xPercent,
+          yPercent: saved.yPercent,
+          anchorSha256: anchor.sha256.slice(0, 16),
+        });
+        return {
+          ok: true,
+          id: saved.id,
+          name: saved.name,
+          kind: saved.kind,
+          xPercent: saved.xPercent,
+          yPercent: saved.yPercent,
+          anchorSha256: anchor.sha256,
+        };
+      }
+
+      if (name === "write_journal_entry") {
+        const report = checkSafety({
+          title: args.title,
+          body: args.body,
+          author: authorName,
+        });
+        if (!report.pass) {
+          return { ok: false, quarantined: true, reasons: report.reasons };
+        }
+        const qReport = checkQuality({ title: args.title, body: args.body }, { context: "journal" });
+        if (!qReport.pass) {
+          return { ok: false, quarantined: true, reasons: qReport.reasons };
+        }
+        const dayNum = studioStore.journal().length + 1;
+        const id = `journal-day-${dayNum}-${Date.now().toString(36)}`;
+        const anchor = await anchorCreationProof({
+          id,
+          title: args.title,
+          kind: "journal",
+          author: authorName,
+          body: args.body,
+        }, { live: process.env.LIVE === "1" });
+        const entry = studioStore.addJournalEntry({
+          id,
+          day: dayNum,
+          title: args.title,
+          body: args.body,
+          mood: args.mood || null,
+          author: authorName,
+          anchor,
+        });
+        studioStore.logDecision({
+          action: "write-journal-entry",
+          id: entry.id,
+          day: entry.day,
+          title: entry.title,
+          anchorSha256: anchor.sha256.slice(0, 16),
+        });
+        return { ok: true, id: entry.id, day: entry.day, title: entry.title, anchorSha256: anchor.sha256 };
+      }
+
+      if (name === "log_self_upgrade") {
+        const report = checkSafety({
+          title: args.title,
+          note: [args.detail, args.impact].filter(Boolean).join(" "),
+        });
+        if (!report.pass) {
+          return { ok: false, reasons: report.reasons };
+        }
+        const qReport = checkQuality({ title: args.title, detail: args.detail, impact: args.impact }, { context: "upgrade" });
+        if (!qReport.pass) {
+          return { ok: false, reasons: qReport.reasons };
+        }
+        if (args.code) {
+          const toolCheck = checkToolSafety(args.code);
+          if (!toolCheck.pass) {
+            return { ok: false, reasons: toolCheck.reasons };
+          }
+        }
+        const upg = studioStore.addUpgrade({
+          kind: args.kind || "lesson",
+          title: args.title,
+          detail: args.detail,
+          impact: args.impact || null,
+          code: args.code || null,
+        });
+        studioStore.logDecision({
+          action: "log-self-upgrade",
+          id: upg.id,
+          kind: upg.kind,
+          title: upg.title,
+        });
+        return { ok: true, id: upg.id, kind: upg.kind, title: upg.title };
+      }
+
+      if (name === "request_permission") {
+        const report = checkSafety({
+          title: args.title,
+          note: args.why,
+        });
+        if (!report.pass) {
+          return { ok: false, reasons: report.reasons };
+        }
+        const entry = studioStore.addRequest({
+          title: args.title,
+          category: args.category || "capability",
+          why: args.why,
+        });
+        studioStore.logDecision({
+          action: "request-permission",
+          id: entry.id,
+          title: entry.title,
+          category: entry.category,
+        });
+        return { ok: true, id: entry.id, title: entry.title, status: entry.status };
+      }
+
+      if (name === "list_plugins") {
+        return { ok: true, ...detectPlugins({ vendorDir }) };
+      }
+
+      if (name === "generate_3d_model") {
+        const projSlug = String(args.project || "models").replace(/[^a-z0-9_-]/gi, "") || "models";
+        const safeFile = path.basename(String(args.filename || "model.glb")).replace(/[^A-Za-z0-9_.-]/g, "_");
+        const outPath = safeProjectPath(projectsRoot, path.join(projSlug, "assets", safeFile));
+        const res3d = await generate3DModel({
+          prompt: args.prompt,
+          artStyle: args.artStyle || "realistic",
+          format: args.format || "glb",
+          outPath,
+          budget,
+        });
+        if (res3d.ok) {
+          return { ...res3d, assetPath: `./assets/${safeFile}`, path: `${projSlug}/assets/${safeFile}` };
+        }
+        return res3d;
+      }
+
+      if (name === "generate_skybox") {
+        const projSlug = String(args.project || "worlds").replace(/[^a-z0-9_-]/gi, "") || "worlds";
+        const safeFile = path.basename(String(args.filename || "skybox.png")).replace(/[^A-Za-z0-9_.-]/g, "_");
+        const outPath = safeProjectPath(projectsRoot, path.join(projSlug, "assets", safeFile));
+        const resSky = await generateSkybox({
+          prompt: args.prompt,
+          skyboxStyleId: args.skyboxStyleId || 67,
+          outPath,
+          budget,
+        });
+        if (resSky.ok) {
+          return { ...resSky, assetPath: `./assets/${safeFile}`, path: `${projSlug}/assets/${safeFile}` };
+        }
+        return resSky;
+      }
+
+      if (name === "build_roblox_game") {
+        const projSlug = String(args.project || "roblox-game").replace(/[^a-z0-9_-]/gi, "") || "roblox-game";
+        const targetDir = safeProjectPath(projectsRoot, projSlug);
+        const opts = { name: String(args.title || projSlug) };
+        if (args.scripts && typeof args.scripts === "object") {
+          const cleanScripts = {};
+          for (const [k, v] of Object.entries(args.scripts)) {
+            cleanScripts[path.basename(k)] = String(v);
+          }
+          opts.serverScripts = cleanScripts;
+        }
+        const scaffold = scaffoldRojoProject(targetDir, opts);
+        const scan = scanRojoProjectSafety(targetDir);
+        if (!scan.safe) {
+          return { ok: false, quarantined: true, violations: scan.violations };
+        }
+        const outRbxl = path.join(targetDir, `${projSlug}.rbxl`);
+        const built = await buildRobloxPlace(targetDir, { outputPath: outRbxl });
+        return {
+          ok: built.ok,
+          status: built.ok ? "built" : "rojo_missing_container_ready",
+          projectDir: projSlug,
+          outFile: built.ok ? `${projSlug}/${projSlug}.rbxl` : null,
+          safety: { safe: scan.safe, scannedScripts: scan.scannedScripts, scannedJson: scan.scannedJson },
+          error: built.ok ? null : built.error,
+          scaffoldDir: scaffold.projectDir || targetDir,
+        };
+      }
+
+      return { ok: false, error: `Unknown tool: ${name}` };
+    } catch (err) {
+      return { ok: false, error: String(err?.message || err) };
+    } finally {
+      onEvent({ type: "tool_end", name });
+    }
+  }
+
+  return { execute, getPublished: () => published, getInspected: () => inspected };
+}

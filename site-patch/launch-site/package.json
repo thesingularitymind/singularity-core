@@ -1,0 +1,6 @@
+{
+  "name": "singularity-launch-site",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "bun server/server.js" }
+}

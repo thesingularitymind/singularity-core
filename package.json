@@ -1,0 +1,19 @@
+{
+  "name": "singularity-mind-daily-v3",
+  "private": true,
+  "type": "module",
+  "description": "Daily article pipeline for the Singularity Mind. Dry run by default. Never sends unless LIVE=1 and --send and JOURNAL_PRIVATE_KEY.",
+  "scripts": {
+    "start": "node src/server.js",
+    "studio": "node src/run-studio.js",
+    "daily": "node src/run.js",
+    "test": "node test/agent.test.js && node test/studio.test.js && node --test test/roblox-builder.test.js && node --test test/plugins-and-quality.test.js"
+  },
+  "dependencies": {
+    "@solana/web3.js": "^1.98.0",
+    "bs58": "^6.0.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

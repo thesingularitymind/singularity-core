@@ -1,0 +1,40 @@
+{
+  "_note": "Non-secret settings for the daily article job. Secrets (XAI_API_KEY, JOURNAL_PRIVATE_KEY, MIND_PUBLISH_TOKEN) come only from env.",
+  "journalWallet": "6kqT3SrSwd7xqcGHcie2kANqAzHusYU5pgJtjRSXDozb",
+  "genesisSha256": "80d58092431d95fc0dcfc027367356c18bff26b107aff382ea97d392eb0c8000",
+  "statsUrl": "https://singularity-levels.up.railway.app/api/mind-stats",
+  "siteUrl": "https://singularity-site-production.up.railway.app",
+  "rpc": "https://api.mainnet-beta.solana.com",
+  "model": "grok-4.3",
+  "recentArticlesInPrompt": 5,
+  "maxAttemptsPerDay": 3,
+  "maxCatchUpDays": 1,
+  "spendCapPerRunUsd": 0.3,
+  "spendCapPerDayUsd": 0.3,
+  "networkTimeoutMs": 20000,
+  "grokTimeoutMs": 180000,
+  "lockStaleMinutes": 30,
+  "similarity": {
+    "bodyJaccardMax": 0.12,
+    "titleJaccardMax": 0.5,
+    "openingJaccardMax": 0.45,
+    "shingleSize": 5,
+    "echoNgram": 6,
+    "echoMaxShared": 1
+  },
+  "overusedPhrase": {
+    "ngram": 5,
+    "minArticles": 2
+  },
+  "wordRange": [
+    350,
+    650
+  ],
+  "split": {
+    "_note": "Declared split of the hourly creator-fee program. The article also measures the real split from each day's runs and reports the measured one; if they disagree the measured numbers win and the run logs a warning. Update this when the 70/30 switch goes live.",
+    "burnPct": 50,
+    "lpPct": 30,
+    "devPct": 20,
+    "lpMeaning": "buy tokens, add them with SOL to the pool, then burn the LP tokens so the liquidity is locked"
+  }
+}

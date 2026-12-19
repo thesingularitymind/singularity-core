@@ -1,0 +1,111 @@
+/* Game-specific DOM styles (Turing Test, Compute Reflex). Theme variables only. */
+.game-tag{color:var(--muted);margin-top:8px;font-size:15px}
+.game-tools{display:flex;gap:8px}
+
+/* Turing Test */
+.tt{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;gap:18px;padding:70px 22px 22px}
+.tt-progress{display:flex;gap:6px;justify-content:center}
+.tt-progress i{width:100%;max-width:34px;height:4px;border-radius:var(--radius-pill);background:var(--surface-3);transition:background .3s}
+.tt-progress i.done{background:var(--accent)}
+.tt-progress i.bad{background:var(--down)}
+.tt-quote{position:relative;border:1px solid var(--line-strong);border-radius:var(--radius-lg);background:linear-gradient(180deg,var(--surface),var(--bg-2));padding:30px 26px 24px;min-height:220px;display:flex;flex-direction:column;justify-content:center;box-shadow:var(--shadow);transition:border-color .3s,box-shadow .3s}
+.tt-quote.right{border-color:var(--up);box-shadow:0 0 40px color-mix(in srgb,var(--up) 30%,transparent)}
+.tt-quote.wrong{border-color:var(--down);box-shadow:0 0 40px color-mix(in srgb,var(--down) 30%,transparent);animation:shake .35s}
+@keyframes shake{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.tt-quote blockquote{margin:0;font-family:var(--font-serif);font-size:clamp(22px,3.4vw,32px);line-height:1.3;text-align:center;color:var(--text)}
+.tt-quote .mark{position:absolute;top:6px;left:18px;font-family:var(--font-serif);font-size:70px;line-height:1;color:var(--accent);opacity:.5}
+.tt-timer{height:3px;border-radius:var(--radius-pill);background:var(--surface-3);overflow:hidden}
+.tt-timer i{display:block;height:100%;width:100%;background:linear-gradient(90deg,var(--accent),var(--accent-2));transform-origin:left}
+.tt-reveal{margin-top:16px;text-align:center;font-size:14px;color:var(--muted);min-height:44px}
+.tt-reveal b{color:var(--text);font-weight:600}
+.tt-reveal .verdict{font-family:var(--font-arcade);font-size:11px;display:block;margin-bottom:6px}
+.tt-reveal .verdict.ok{color:var(--up)}
+.tt-reveal .verdict.no{color:var(--down)}
+.tt-choices{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tt-choices button{padding:20px 10px;border-radius:var(--radius);border:1px solid var(--line-strong);background:var(--surface);cursor:pointer;font-family:var(--font-display);font-weight:600;font-size:20px;letter-spacing:.02em;transition:.2s;display:flex;flex-direction:column;align-items:center;gap:6px}
+.tt-choices button small{font-family:var(--font-mono);font-size:10px;letter-spacing:.18em;color:var(--muted);text-transform:uppercase}
+.tt-choices button:hover{border-color:var(--accent);transform:translateY(-2px)}
+.tt-choices button[disabled]{cursor:default;opacity:.7;transform:none}
+.tt-next{position:absolute;left:50%;bottom:22px;transform:translateX(-50%)}
+
+/* Compute Reflex */
+.cr{position:absolute;inset:0;padding:78px 18px 18px;display:flex;flex-direction:column;gap:10px}
+.cr-grid{flex:1;display:grid;grid-template-columns:repeat(4,1fr);grid-template-rows:repeat(5,1fr);gap:10px}
+@media (min-width:600px){.cr-grid{grid-template-columns:repeat(5,1fr);grid-template-rows:repeat(4,1fr)}}
+.core{position:relative;border:1px solid var(--line);border-radius:var(--radius-sm);background:var(--surface);cursor:pointer;transition:background .12s,box-shadow .12s,transform .08s;touch-action:manipulation;padding:0}
+.core::before,.core::after{content:"";position:absolute;left:18%;right:18%;height:4px;background:repeating-linear-gradient(90deg,var(--line-strong) 0 3px,transparent 3px 9px)}
+.core::before{top:-5px}.core::after{bottom:-5px}
+.core:active{transform:scale(.96)}
+.core.lit{background:var(--accent);border-color:var(--accent);box-shadow:var(--glow)}
+.core.lit::marker{content:""}
+.core.fault{background:color-mix(in srgb,var(--down) 80%,var(--bg));border-color:var(--down);box-shadow:0 0 30px color-mix(in srgb,var(--down) 45%,transparent)}
+.core.gold{background:var(--accent-2);border-color:var(--accent-2);box-shadow:var(--glow-accent-2)}
+.core .life{position:absolute;left:0;bottom:0;height:3px;background:color-mix(in srgb,var(--on-accent) 55%,transparent);width:100%}
+.cr-combo{position:absolute;top:14px;left:50%;transform:translateX(-50%);font-family:var(--font-pixel);font-size:22px;color:var(--accent-2);pointer-events:none}
+.float{position:absolute;pointer-events:none;font-family:var(--font-pixel);font-size:22px;animation:floatUp .7s ease-out forwards;z-index:4}
+.float.bad{color:var(--down)}
+.float.good{color:var(--accent-2)}
+@keyframes floatUp{to{transform:translateY(-40px);opacity:0}}
+
+/* Neural snake dpad (mobile) */
+.dpad{display:none;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px;justify-content:center;margin-top:14px}
+.dpad button{border:1px solid var(--line-strong);border-radius:var(--radius-sm);background:var(--surface);color:var(--text);font-size:20px;cursor:pointer;touch-action:manipulation}
+.dpad button:active{background:var(--accent);color:var(--on-accent)}
+.dpad .u{grid-area:1/2}.dpad .l{grid-area:2/1}.dpad .r{grid-area:2/3}.dpad .d{grid-area:3/2}
+@media (pointer:coarse),(max-width:980px){.dpad{display:grid}}
+
+/* ---- Compute Reflex art pass: chip-die sockets and glowing cores ---- */
+.cr-grid{gap:14px;padding:6px}
+.core{border:1px solid rgba(255,196,140,.16);border-radius:6px;
+  background:
+    radial-gradient(120% 90% at 50% 0%,rgba(255,190,130,.07),transparent 60%),
+    linear-gradient(180deg,#120B07,#0A0604);
+  box-shadow:inset 0 1px 0 rgba(255,226,184,.06),inset 0 -10px 24px rgba(0,0,0,.45);
+  transition:background .14s,box-shadow .14s,transform .08s,border-color .14s}
+.core::before,.core::after{left:14%;right:14%;height:5px;background:repeating-linear-gradient(90deg,rgba(255,196,140,.34) 0 2px,transparent 2px 8px)}
+.core::before{top:-6px}.core::after{bottom:-6px}
+/* side pins */
+.core .life{left:2px;right:2px;bottom:3px;height:3px;border-radius:2px;background:rgba(20,7,0,.55);transition:none}
+.core{overflow:visible}
+/* idle die: etched circuit cross + center pad */
+.core{background-image:
+    linear-gradient(rgba(255,196,140,.10) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,196,140,.10) 1px,transparent 1px),
+    radial-gradient(120% 90% at 50% 0%,rgba(255,190,130,.07),transparent 60%),
+    linear-gradient(180deg,#120B07,#0A0604);
+  background-size:100% 50%,50% 100%,auto,auto;background-position:0 50%,50% 0,0 0,0 0;background-repeat:no-repeat}
+.core > .die{position:absolute;left:50%;top:50%;width:34%;aspect-ratio:1;transform:translate(-50%,-50%);
+  border:1.5px solid rgba(255,196,140,.28);border-radius:3px;
+  background:radial-gradient(circle at 40% 35%,rgba(255,226,184,.10),rgba(255,138,43,.03) 70%);
+  transition:all .14s}
+.core > .die::before{content:"";position:absolute;inset:28%;border-radius:50%;background:rgba(255,196,140,.22)}
+.core.lit{border-color:rgba(255,154,61,.9);
+  background-image:
+    linear-gradient(rgba(255,246,227,.18) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,246,227,.18) 1px,transparent 1px),
+    radial-gradient(circle at 50% 45%,#FFB35C 0%,#FF8A2B 45%,#C9542A 100%);
+  box-shadow:0 0 0 1px rgba(255,138,43,.35),0 0 34px rgba(255,138,43,.55),inset 0 0 18px rgba(255,246,227,.35);
+  animation:corePop .18s cubic-bezier(.2,.9,.3,1.4)}
+.core.lit > .die{border-color:#FFF6E3;background:radial-gradient(circle,#FFFFFF 0%,#FFE2B8 55%,rgba(255,226,184,.2) 100%);box-shadow:0 0 16px #FFE2B8}
+.core.lit > .die::before{background:#FFFFFF}
+.core.gold{border-color:#FFE2B8;
+  background-image:
+    linear-gradient(rgba(255,255,255,.22) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,255,255,.22) 1px,transparent 1px),
+    radial-gradient(circle at 50% 45%,#FFFFFF 0%,#FFE2B8 40%,#FFC46B 100%);
+  box-shadow:0 0 0 1px rgba(255,226,184,.5),0 0 40px rgba(255,226,184,.6),inset 0 0 18px rgba(255,255,255,.5);
+  animation:corePop .18s cubic-bezier(.2,.9,.3,1.4)}
+.core.gold > .die{border-color:#FFFFFF;background:#FFFFFF;box-shadow:0 0 18px #FFFFFF}
+.core.fault{border-color:rgba(255,106,92,.9);
+  background-image:
+    linear-gradient(rgba(255,200,190,.16) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(255,200,190,.16) 1px,transparent 1px),
+    radial-gradient(circle at 50% 45%,#FF8A7A 0%,#E0453A 45%,#6E1A12 100%);
+  box-shadow:0 0 0 1px rgba(255,106,92,.35),0 0 30px rgba(255,106,92,.45),inset 0 0 18px rgba(255,200,190,.25);
+  animation:corePop .18s ease-out}
+.core.fault > .die{border-color:#FFD9D3;background:repeating-linear-gradient(45deg,#FFD9D3 0 3px,#B8341C 3px 6px)}
+.core.hit-ok{animation:coreHit .28s ease-out}
+@keyframes corePop{0%{transform:scale(.86)}100%{transform:scale(1)}}
+@keyframes coreHit{0%{transform:scale(1);filter:brightness(1.8)}60%{transform:scale(1.06)}100%{transform:scale(1);filter:none}}
+.cr-burst{position:absolute;width:6px;height:6px;border-radius:1px;pointer-events:none;z-index:5}
+@media (prefers-reduced-motion:reduce){.core.lit,.core.gold,.core.fault,.core.hit-ok{animation:none}}
