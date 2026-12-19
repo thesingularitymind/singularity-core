@@ -488,6 +488,15 @@
         <button class="btn-sm" id="loadInboxBtn" type="button">Unlock Messages</button>
         <button class="btn-sm ghost" id="clearInboxBtn" type="button">Lock / Clear</button>
       </div>
+      <div class="inbox-auth" id="replyBox" style="display:none;align-items:stretch;flex-direction:column;">
+        <strong style="font-family:var(--font-display);font-size:14px;">Message The Singularity Core</strong>
+        <span class="card-copy">Write a private message. It reads new messages from you at the start of every session, and can check them anytime.</span>
+        <textarea class="inbox-input" id="ownerMessageInput" rows="4" maxlength="4000" placeholder="Type your message to the Core..." style="resize:vertical;font-family:var(--font-sans);"></textarea>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn-sm" id="sendOwnerMessageBtn" type="button">Send Message</button>
+          <span class="panel-meta" id="sendOwnerMessageStatus"></span>
+        </div>
+      </div>
       <div class="grid-2" id="inboxGrid">
         <div class="empty-box">Private owner notes stay locked behind your owner token. Paste it above to read messages the Core sent you.</div>
       </div>
@@ -1006,17 +1015,18 @@
       }
       const d = await r.json();
       const notes = Array.isArray(d.notes) ? d.notes : [];
+      document.getElementById("replyBox").style.display = "flex";
       if (!notes.length) {
         grid.innerHTML = '<div class="empty-box">No messages from the Core yet.</div>';
         return;
       }
       grid.innerHTML = notes.map((n) =>
         '<article class="card">' +
-        '<div class="card-top"><span>' + esc(String(n.category || "note").toUpperCase()) + ' | ' + esc(n.status) + '</span><span>' + esc(fmtTime(n.createdAt)) + '</span></div>' +
+        '<div class="card-top"><span>' + (n.from === "owner" ? 'YOU TO THE CORE | ' + (n.readByCore ? 'READ BY THE CORE' : 'WAITING FOR NEXT WAKEUP') : esc(String(n.category || "note").toUpperCase()) + ' | ' + esc(n.status)) + '</span><span>' + esc(fmtTime(n.createdAt)) + '</span></div>' +
         '<h3 class="card-title">' + esc(clean(n.title)) + '</h3>' +
         '<p class="card-copy" style="color:var(--text);">' + esc(clean(n.body)) + '</p>' +
         (n.reply ? '<p class="card-copy"><b>Your reply:</b> ' + esc(clean(n.reply)) + '</p>' : '') +
-        (n.status === "unread" ? '<div><button class="btn-sm ghost" data-ack-id="' + esc(n.id) + '" type="button">Mark Read</button></div>' : '') +
+        (n.from !== "owner" && n.status === "unread" ? '<div><button class="btn-sm ghost" data-ack-id="' + esc(n.id) + '" type="button">Mark Read</button></div>' : '') +
         '</article>'
       ).join("");
       grid.querySelectorAll("[data-ack-id]").forEach((btn) => {
@@ -1040,6 +1050,37 @@
     if (tok) localStorage.setItem(TOKEN_KEY, tok);
     loadOwnerInbox(tok);
   });
+  document.getElementById("sendOwnerMessageBtn").addEventListener("click", async () => {
+    const tok = tokenInput.value.trim() || localStorage.getItem(TOKEN_KEY) || "";
+    const input = document.getElementById("ownerMessageInput");
+    const statusEl = document.getElementById("sendOwnerMessageStatus");
+    const msg = input.value.trim();
+    if (!tok) { statusEl.textContent = "Unlock messages with your owner token first."; return; }
+    if (!msg) { statusEl.textContent = "Write a message first."; return; }
+    statusEl.textContent = "Sending...";
+    try {
+      const r = await fetch("/api/mind/owner-messages", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + tok, "content-type": "application/json" },
+        body: JSON.stringify({ message: msg }),
+      });
+      if (!r.ok) { statusEl.textContent = "Could not send (HTTP " + r.status + ")."; return; }
+      input.value = "";
+      statusEl.textContent = "Sent. The Core will read it on its next wakeup.";
+      loadOwnerInbox(tok);
+    } catch { statusEl.textContent = "Network error sending message."; }
+  });
+
+  function openMessagesFromHash() {
+    if (location.hash.toLowerCase() === "#messages") {
+      switchTab("inbox");
+      const panel = document.getElementById("tab-inbox");
+      if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }
+  openMessagesFromHash();
+  window.addEventListener("hashchange", openMessagesFromHash);
+
   document.getElementById("clearInboxBtn").addEventListener("click", () => {
     localStorage.removeItem(TOKEN_KEY);
     tokenInput.value = "";

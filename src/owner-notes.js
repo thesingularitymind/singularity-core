@@ -102,6 +102,43 @@ export function openOwnerNotes(dataDir) {
       writeAll(items);
       return { ok: true, note };
     },
+    // Messages from the owner to the Core, stored in the same private file with from: "owner".
+    addOwnerMessage({ body, title } = {}) {
+      const cleanBody = cleanDashes(body).slice(0, 4000);
+      if (!cleanBody) return { ok: false, error: "message is required" };
+      const now = new Date().toISOString();
+      const msg = {
+        id: "msg-" + Date.now().toString(36) + "-" + crypto.randomBytes(3).toString("hex"),
+        from: "owner",
+        title: cleanDashes(title || "Message from your creator").slice(0, 140),
+        category: "owner-message",
+        priority: "normal",
+        body: cleanBody,
+        status: "unread",
+        readByCore: false,
+        reply: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const items = readAll();
+      items.unshift(msg);
+      writeAll(items.slice(0, 300));
+      return { ok: true, message: msg };
+    },
+    ownerMessages({ unreadOnly = false, limit = 20 } = {}) {
+      return readAll()
+        .filter((n) => n.from === "owner" && (!unreadOnly || !n.readByCore))
+        .slice(0, limit);
+    },
+    markOwnerMessagesRead() {
+      const items = readAll();
+      let n = 0;
+      for (const it of items) {
+        if (it.from === "owner" && !it.readByCore) { it.readByCore = true; it.coreReadAt = new Date().toISOString(); n++; }
+      }
+      if (n) writeAll(items);
+      return n;
+    },
     recentRepliesForPrompt(limit = 5) {
       return readAll()
         .filter((n) => n.reply && String(n.reply).trim())

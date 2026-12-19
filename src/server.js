@@ -376,6 +376,31 @@ const server = http.createServer(async (req, res) => {
       return sendJson({ ok: true, count: notes.length, notes });
     }
 
+    if ((p === "/api/mind/owner-messages" || p === "/api/mind/owner-notes/reply") && (m === "GET" || m === "POST")) {
+      const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+      const inbox = openOwnerNotes(DATA_DIR);
+      if (m === "GET") {
+        const messages = inbox.ownerMessages({ limit: 50 });
+        return sendJson({ ok: true, count: messages.length, messages });
+      }
+      const chunks = [];
+      let total = 0;
+      for await (const ch of req) {
+        total += ch.length;
+        if (total > 16384) return sendJson({ error: "payload too large" }, 413);
+        chunks.push(ch);
+      }
+      let parsed = {};
+      if (chunks.length) {
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+        catch { return sendJson({ error: "invalid json" }, 400); }
+      }
+      const saved = inbox.addOwnerMessage({ body: parsed.message ?? parsed.body, title: parsed.title });
+      if (!saved.ok) return sendJson({ error: saved.error }, 400);
+      return sendJson({ ok: true, message: saved.message });
+    }
+
     const ackMatch = p.match(/^\/api\/mind\/owner-notes\/([A-Za-z0-9_-]+)\/ack$/);
     if (ackMatch && m === "POST") {
       const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);

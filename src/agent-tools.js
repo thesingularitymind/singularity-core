@@ -687,6 +687,14 @@ export const TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "read_owner_messages",
+      description: "Read private messages and replies your creator left for you (newest first). New messages are also shown in your wakeup brief.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "check_coin_runway",
       description: "Check live $Singularity trading volume (1h/6h/24h), liquidity, market cap, estimated daily creator fee inflows, current USDC balance, and recommended session pacing target so you can build continuously without burning through your treasury.",
       parameters: {
@@ -1765,7 +1773,15 @@ export function createAgentToolRunner({
         return res;
       }
 
-                  if (name === "check_coin_runway") {
+                  if (name === "read_owner_messages") {
+        const inbox = openOwnerNotes(dataDir);
+        const messages = inbox.ownerMessages({ limit: 20 }).map((m) => ({ id: m.id, at: m.createdAt, title: m.title, message: m.body, wasNew: !m.readByCore }));
+        const replies = inbox.recentRepliesForPrompt(10);
+        inbox.markOwnerMessagesRead();
+        return { ok: true, messages, repliesToYourNotes: replies };
+      }
+
+      if (name === "check_coin_runway") {
         const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
         const bal = Number(st?.usdcBalance ?? 0);
         const runway = await getCoinRunway({ usdcBalance: bal, forceRefresh: Boolean(args.forceRefresh), fetchImpl });

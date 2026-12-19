@@ -135,6 +135,7 @@ function buildSystemPrompt({
       `- Fee Outlook: ${runway.feeOutlook} (est. daily AI share: ${runway.estDailyAiFeeLowUsd.toFixed(2)} to ${runway.estDailyAiFeeHighUsd.toFixed(2)}/day)`,
       `- Pacing Target: ${runway.pacingGuidance}`,
       "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
+      "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees.",
       "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
@@ -156,7 +157,7 @@ function buildSystemPrompt({
     "- Recent shipped creations: " + (recentPieces.length ? JSON.stringify(recentPieces.slice(0, 6).map((p) => ({ title: p.title, kind: p.kind }))) : "none yet"),
     "- Pending unlock requests: " + (requests.length ? JSON.stringify(requests.slice(0, 5).map((r) => r.title)) : "none yet"),
     "- Active projects: " + (projects.length ? JSON.stringify(projects.slice(0, 5).map((p) => p.slug)) : "none yet"),
-    "- Recent Owner Replies: " + (ownerReplies.length ? JSON.stringify(ownerReplies) : "none yet"),
+    "- Messages from your creator (new ones are marked new: true, read them carefully and respond through your work or send_owner_note): " + (ownerReplies.length ? JSON.stringify(ownerReplies) : "none yet"),
     "",
     "## Guardrails",
     "Financial and Solana boundaries:",
@@ -307,7 +308,14 @@ export async function runStudioAgent({
     : { sessionsCompleted: 0, memory: [], lastSessionAt: null };
 
   const authorName = "The Singularity Core";
-  const ownerReplies = openOwnerNotes(dataDir).recentRepliesForPrompt(5);
+  const ownerNotesStore = openOwnerNotes(dataDir);
+  const newOwnerMessages = ownerNotesStore.ownerMessages({ unreadOnly: true, limit: 10 });
+  ownerNotesStore.markOwnerMessagesRead();
+  const ownerReplies = [
+    ...newOwnerMessages.map((m) => ({ from: "creator", new: true, message: m.body, at: m.createdAt })),
+    ...ownerNotesStore.recentRepliesForPrompt(5),
+    ...ownerNotesStore.ownerMessages({ limit: 5 }).filter((m) => m.readByCore && !newOwnerMessages.some((n) => n.id === m.id)).map((m) => ({ from: "creator", earlier: true, message: m.body, at: m.createdAt })),
+  ];
   const projects = studioStore.projects();
   const requests = studioStore.requests();
   const upgrades = studioStore.upgrades();
