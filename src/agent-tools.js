@@ -1189,8 +1189,8 @@ export function createAgentToolRunner({
           }
         }
 
-        // Compute deterministic SHA-256 content hash & Solana Memo proof (dry-run unless LIVE=1 + JOURNAL_PRIVATE_KEY)
-        const anchor = await anchorCreationProof(piece, { live: false });
+        // Compute deterministic SHA-256 content hash & live Solana Mainnet Memo proof
+        const anchor = await anchorCreationProof(piece, { live: true, kind: "creation", dataDir });
         piece.sha256 = anchor.sha256;
         piece.onChainAnchor = anchor;
 
@@ -1349,7 +1349,7 @@ export function createAgentToolRunner({
           summary: args.subtitle,
           note: args.thought,
           imageDataUri: backdropImageDataUri || "",
-        }, { live: process.env.LIVE === "1" });
+        }, { live: true, kind: "world", dataDir });
 
         const saved = studioStore.saveWorld({
           name: String(args.name || "").trim(),
@@ -1456,7 +1456,7 @@ export function createAgentToolRunner({
           note: locPayload.whyBuilt,
           imageDataUri: imageDataUri || "",
           html: html || "",
-        }, { live: process.env.LIVE === "1" });
+        }, { live: true, kind: "world", dataDir });
         locPayload.anchor = anchor;
 
         const saved = studioStore.upsertWorldLocation(locPayload);
@@ -1501,7 +1501,7 @@ export function createAgentToolRunner({
           kind: "journal",
           author: authorName,
           body: args.body,
-        }, { live: process.env.LIVE === "1" });
+        }, { live: true, kind: "journal", dataDir });
         const entry = studioStore.addJournalEntry({
           id,
           day: dayNum,
@@ -1539,20 +1539,34 @@ export function createAgentToolRunner({
             return { ok: false, reasons: toolCheck.reasons };
           }
         }
+        const upgId = "upg-" + Date.now().toString(36);
+        const anchor = await anchorCreationProof({
+          id: upgId,
+          title: args.title,
+          kind: "upgrade",
+          author: authorName,
+          summary: args.detail,
+          note: args.impact || "",
+          body: args.code || args.detail || "",
+        }, { live: true, kind: "upgrade", dataDir });
         const upg = studioStore.addUpgrade({
+          id: upgId,
           kind: args.kind || "lesson",
           title: args.title,
           detail: args.detail,
           impact: args.impact || null,
           code: args.code || null,
+          anchor,
         });
         studioStore.logDecision({
           action: "log-self-upgrade",
           id: upg.id,
           kind: upg.kind,
           title: upg.title,
+          anchorSha256: anchor.sha256.slice(0, 16),
+          txSignature: anchor.txSignature || null,
         });
-        return { ok: true, id: upg.id, kind: upg.kind, title: upg.title };
+        return { ok: true, id: upg.id, kind: upg.kind, title: upg.title, anchorSha256: anchor.sha256, txSignature: anchor.txSignature, solscanUrl: anchor.solscanUrl };
       }
 
       if (name === "request_permission") {
@@ -1744,11 +1758,23 @@ export function createAgentToolRunner({
       if (name === "create_skill") {
         const res = createSkill({ name: args.name, description: args.description, body: args.body, category: args.category || "", tags: args.tags || [], dataDir });
         if (res.ok) {
+          const anchor = await anchorCreationProof({
+            id: "skill-" + res.name,
+            title: res.name,
+            kind: "skill",
+            author: authorName,
+            summary: args.description || "",
+            body: args.body || "",
+          }, { live: true, kind: "skill", dataDir });
+          res.anchor = anchor;
+          res.txSignature = anchor.txSignature;
+          res.solscanUrl = anchor.solscanUrl;
           studioStore.logActivity({
             action: `${res.updated ? "Updated" : "Authored"} its own Agent Skill ${res.name}`,
             tool: "create_skill",
             plugin: "Skill Library",
             status: "done",
+            txSignature: anchor.txSignature || null,
           });
         }
         return res;
@@ -1763,11 +1789,23 @@ export function createAgentToolRunner({
           fetchImpl,
         });
         if (res.ok) {
+          const anchor = await anchorCreationProof({
+            id: "skill-" + res.name,
+            title: res.name,
+            kind: "skill",
+            author: authorName,
+            summary: "Installed from " + String(args.repo || ""),
+            body: String(args.filePath || "SKILL.md"),
+          }, { live: true, kind: "skill", dataDir });
+          res.anchor = anchor;
+          res.txSignature = anchor.txSignature;
+          res.solscanUrl = anchor.solscanUrl;
           studioStore.logActivity({
             action: `Installed Agent Skill ${res.name} from ${args.repo}`,
             tool: "install_github_skill",
             plugin: "Skill Library",
             status: "done",
+            txSignature: anchor.txSignature || null,
           });
         }
         return res;

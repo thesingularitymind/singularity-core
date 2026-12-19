@@ -93,6 +93,7 @@ export function openStudioStore(dataDir) {
         detail: String(upg.detail || "").trim(),
         code: upg.code ? String(upg.code) : null,
         impact: upg.impact ? String(upg.impact).trim() : null,
+        anchor: upg.anchor || null,
         createdAt: upg.createdAt || new Date().toISOString(),
       };
       list.unshift(item);

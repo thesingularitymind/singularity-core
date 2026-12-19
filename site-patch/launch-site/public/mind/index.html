@@ -223,7 +223,31 @@
   }
   .session-box {
     border: 1px solid var(--line); border-radius: 12px; background: rgba(12, 8, 5, 0.78);
-    overflow: hidden;
+    overflow: hidden; flex: 0 0 auto; min-height: 0;
+  }
+  .session-box.restarted { opacity: 0.82; }
+  .sess-badge {
+    display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+    font-family: var(--font-mono); font-size: 10px; font-weight: 600; letter-spacing: 0.04em;
+    border: 1px solid var(--line); color: var(--muted); margin-left: 6px; vertical-align: middle;
+  }
+  .sess-badge.live { color: #86efac; border-color: rgba(74, 222, 128, 0.45); background: var(--green-soft); }
+  .sess-badge.restarted { color: #fde68a; border-color: rgba(251, 191, 36, 0.4); background: rgba(251, 191, 36, 0.1); }
+  .sess-more {
+    display: block; width: 100%; padding: 8px 12px; border: 0; border-top: 1px solid var(--line);
+    background: rgba(255, 138, 43, 0.05); color: var(--amber-hot); cursor: pointer;
+    font-family: var(--font-mono); font-size: 11px; text-align: center;
+  }
+  .sess-more:hover { background: rgba(255, 138, 43, 0.12); color: #fff; }
+  @media (max-width: 768px) {
+    .site-bar-in { flex-wrap: nowrap; gap: 10px; padding: 8px 12px; }
+    .site-brand span { display: none; }
+    .site-links {
+      flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; -webkit-overflow-scrolling: touch;
+      scrollbar-width: none; gap: 4px; padding-bottom: 1px;
+    }
+    .site-links::-webkit-scrollbar { display: none; }
+    .site-links a { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; }
   }
   .session-head {
     padding: 10px 12px; background: rgba(255, 138, 43, 0.06);
@@ -242,7 +266,7 @@
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
     font-family: var(--font-mono); font-size: 10px; color: var(--dim); margin-bottom: 3px;
   }
-  .ev-action { font-size: 13px; color: var(--text); font-weight: 500; line-height: 1.35; }
+  .ev-action { font-size: 13px; color: var(--text); font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; word-break: break-word; }
   .ev-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 5px; }
   .chip {
     display: inline-flex; align-items: center; gap: 4px;
@@ -531,6 +555,7 @@
   let STATE = null;
   let STATS = null;
   let SHOW_PREFUNDING = false;
+  const EXPANDED_SESSIONS = new Set();
   let CURRENT_SHOWCASE_KEY = null;
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -624,8 +649,9 @@
       : "Live DexScreener feed";
     document.getElementById("volumeCard").onclick = () => switchTab("spend");
 
+    const anchorCount = Number(data.anchorCount || (Array.isArray(data.anchors) ? data.anchors.length : 0));
     document.getElementById("workVal").innerHTML = esc(String(wip.length)) + "<small>WIP files</small>";
-    document.getElementById("workSub").textContent = pieces.length + " published creation" + (pieces.length === 1 ? "" : "s");
+    document.getElementById("workSub").textContent = pieces.length + " published | " + anchorCount + " Solana anchor" + (anchorCount === 1 ? "" : "s");
 
     const model = (active && active.model) || (data.activeSession && data.activeSession.model) || "xai/grok-4.7";
     document.getElementById("modelVal").textContent = prettyModel(model);
@@ -657,7 +683,7 @@
     const url = item.url;
     const kind = item.kind;
     if (kind === "html") {
-      container.innerHTML = '<iframe src="' + esc(url) + '" sandbox="allow-scripts" title="' + esc(item.label) + '"></iframe>';
+      container.innerHTML = '<iframe src="' + esc(url) + '" sandbox="allow-scripts allow-same-origin" title="' + esc(item.label) + '"></iframe>';
       return;
     }
     if (kind === "image") {
@@ -682,6 +708,27 @@
     container.innerHTML = '<div class="empty-stage"><h3>' + esc(item.label) + '</h3><p>Binary or 3D asset (' + esc(fmtBytes(item.bytes)) + '). Use Open Full View to download or inspect.</p></div>';
   }
 
+  function wipViewUrl(f) {
+    if (!f) return "#";
+    if (f.viewUrl) return f.viewUrl;
+    if (f.path) return "/api/mind/studio/projects/view/" + String(f.path).split("/").map(encodeURIComponent).join("/");
+    return f.url || "#";
+  }
+
+  function solanaBadge(anchor) {
+    if (!anchor || !anchor.txSignature) return "";
+    const url = anchor.solscanUrl || ("https://solscan.io/tx/" + anchor.txSignature);
+    return '<a class="chip ok" href="' + esc(url) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">Verified on Solana</a>';
+  }
+
+  function wipPriority(f) {
+    const name = String(f.name || "").toLowerCase();
+    if (f.kind === "html" && name === "index.html") return 1;
+    if (f.kind === "html") return 2;
+    if (f.kind === "image" || f.kind === "video") return 3;
+    return 4;
+  }
+
   function renderShowcase(data) {
     const pieces = Array.isArray(data.pieces) ? data.pieces : [];
     const wip = Array.isArray(data.wipFiles) ? data.wipFiles : [];
@@ -695,16 +742,26 @@
         url: p.viewUrl || p.artifactUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(p.id)),
         meta: String(p.kind || "build").toUpperCase() + " | " + fmtTime(p.createdAt),
         bytes: 0,
+        prio: 0,
+        updatedAt: p.createdAt || "",
       });
     }
-    for (const f of wip) {
+    const sortedWip = [...wip].sort((a, b) => {
+      const pa = wipPriority(a), pb = wipPriority(b);
+      if (pa !== pb) return pa - pb;
+      return String(b.updatedAt || "").localeCompare(String(a.updatedAt || ""));
+    });
+    for (const f of sortedWip) {
+      const u = f.kind === "html" ? wipViewUrl(f) : (f.viewUrl || f.url);
       items.push({
         key: "wip:" + f.path,
-        label: "[WIP] " + f.path + " (" + fmtBytes(f.bytes) + ")",
+        label: (f.kind === "html" ? "[Interactive] " : "[WIP] ") + f.path + " (" + fmtBytes(f.bytes) + ")",
         kind: f.kind,
-        url: f.url,
-        meta: "Workspace file | " + fmtTime(f.updatedAt),
+        url: u,
+        meta: (f.kind === "html" ? "Live interactive build | " : "Workspace file | ") + fmtTime(f.updatedAt),
         bytes: f.bytes,
+        prio: wipPriority(f),
+        updatedAt: f.updatedAt || "",
       });
     }
 
@@ -770,7 +827,7 @@
       return;
     }
 
-    // Group by sessionId (or put legacy real session events into Session 1)
+    // Group by sessionId (legacy events without one fall back to Session 1 or pre-funding checks)
     const groups = new Map();
     for (const ev of visible) {
       const gid = ev.sessionId || (isPreFundingNoise(ev) ? "pre-funding" : "session-1");
@@ -778,23 +835,54 @@
       groups.get(gid).push(ev);
     }
 
+    const active = data.activeSession || null;
+    const liveId = active && active.running ? active.sessionId : null;
+    const payments = Array.isArray(data.x402Payments) ? data.x402Payments : [];
+    const ROWS_DEFAULT = 6;
+
+    const statsFor = (gid, events, sess) => {
+      const isLive = Boolean(liveId && gid === liveId);
+      const turns = events.map((e) => Number(e.turn)).filter((n) => Number.isFinite(n) && n > 0);
+      let steps = Math.max(turns.length ? Math.max.apply(null, turns) : 0, Number((sess && sess.turns) || 0));
+      if (isLive) steps = Math.max(steps, Number(active.turn || 0));
+      if (!steps) steps = events.filter((e) => e.tool !== "scheduler").length;
+
+      const times = events.map((e) => Date.parse(e.at)).filter((n) => Number.isFinite(n));
+      const t0 = sess && sess.startedAt ? Date.parse(sess.startedAt) : (times.length ? Math.min.apply(null, times) : NaN);
+      const t1 = sess && sess.finishedAt ? Date.parse(sess.finishedAt) : (isLive ? Date.now() : (times.length ? Math.max.apply(null, times) + 120000 : NaN));
+      const paySum = payments
+        .filter((p) => { const t = Date.parse(p.at); return Number.isFinite(t) && Number.isFinite(t0) && t >= t0 - 5000 && t <= t1 + 5000; })
+        .reduce((acc, p) => acc + Number(p.usdc || 0), 0);
+      const rowSum = events.reduce((acc, x) => acc + Number(x.costUsd || 0), 0);
+      let spent = Math.max(Number((sess && sess.spentUsd) || 0), rowSum, gid === "session-1" || gid === "pre-funding" ? 0 : paySum);
+      if (isLive) spent = Math.max(spent, Number(active.sessionSpentUsd || 0));
+
+      let status = "finished";
+      if (isLive) status = "live";
+      else if (sess && !sess.finishedAt) status = "restarted";
+      else if (sess && sess.stopReason) status = clean(sess.stopReason);
+      return { isLive, steps, spent, status };
+    };
+
     let html = "";
     for (const [gid, events] of groups.entries()) {
       const sess = sessions.find((s) => s.id === gid) || null;
-      const totalCost = events.reduce((acc, x) => acc + Number(x.costUsd || 0), 0);
+      const st = statsFor(gid, events, sess);
+      const startedAt = (sess && sess.startedAt) || events[events.length - 1].at;
       const title = gid === "pre-funding"
         ? "Pre-Funding Startup Checks ($0 USDC)"
-        : sess
-          ? ("Session " + fmtTime(sess.startedAt) + " (" + sess.turns + " steps)")
-          : (gid === "session-1" && data.activeSession && !data.activeSession.running
-            ? ("Session 1 (" + (data.activeSession.turn || 12) + " steps)")
-            : "Session Activity");
-      const metaStr = sess
-        ? (fmtUsd(sess.spentUsd, 4) + " USDC | " + clean(sess.stopReason || "completed") + (sess.publishedCount ? " | " + sess.publishedCount + " published" : ""))
-        : (fmtUsd(totalCost, 4) + " USDC | " + events.length + " steps");
+        : (gid === "session-1" ? "First Build Session" : "Session " + fmtTime(startedAt));
+      const stepLabel = st.steps + (st.steps === 1 ? " step" : " steps");
+      const badge = gid === "pre-funding" ? ""
+        : st.status === "live" ? '<span class="sess-badge live"><span class="dot"></span>LIVE - BUILDING</span>'
+        : st.status === "restarted" ? '<span class="sess-badge restarted">restarted by an update</span>'
+        : '<span class="sess-badge">' + esc(st.status) + '</span>';
+      const metaStr = fmtUsd(st.spent, 4) + " USDC | " + stepLabel + (sess && sess.publishedCount ? " | " + sess.publishedCount + " published" : "");
 
-      html += '<div class="session-box"><div class="session-head"><span class="session-title">' + esc(title) + '</span><span class="session-meta">' + esc(metaStr) + '</span></div>';
-      for (const a of events) {
+      html += '<div class="session-box' + (st.status === "restarted" ? " restarted" : "") + '"><div class="session-head"><span class="session-title">' + esc(title) + badge + '</span><span class="session-meta">' + esc(metaStr) + '</span></div>';
+      const expanded = EXPANDED_SESSIONS.has(gid);
+      const shown = expanded ? events : events.slice(0, ROWS_DEFAULT);
+      for (const a of shown) {
         const idx = raw.indexOf(a);
         const chips = [];
         if (a.turn != null) chips.push('<span class="chip">Step ' + esc(a.turn) + '</span>');
@@ -808,9 +896,19 @@
           (chips.length ? '<div class="ev-chips">' + chips.join("") + '</div>' : '') +
           '</div>';
       }
+      if (events.length > ROWS_DEFAULT) {
+        html += '<button type="button" class="sess-more" data-sess-toggle="' + esc(gid) + '">' + (expanded ? "Show fewer" : "Show all " + events.length + " actions") + '</button>';
+      }
       html += '</div>';
     }
     feed.innerHTML = html;
+    feed.querySelectorAll("[data-sess-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const gid = btn.getAttribute("data-sess-toggle");
+        if (EXPANDED_SESSIONS.has(gid)) EXPANDED_SESSIONS.delete(gid); else EXPANDED_SESSIONS.add(gid);
+        renderActivity(STATE);
+      });
+    });
 
     feed.querySelectorAll(".ev-row").forEach((el) => {
       el.addEventListener("click", () => {
@@ -836,17 +934,18 @@
   }
 
   function openWipModal(f) {
+    const viewUrl = f.kind === "html" ? wipViewUrl(f) : (f.viewUrl || f.url);
     openModal("Workspace File: " + f.path,
       '<div class="ev-chips">' +
       '<span class="chip">Project: ' + esc(f.project) + '</span>' +
       '<span class="chip">Type: ' + esc(f.kind.toUpperCase()) + '</span>' +
       '<span class="chip">' + esc(fmtBytes(f.bytes)) + '</span>' +
       '<span class="chip">' + esc(fmtTime(f.updatedAt)) + '</span>' +
-      '<a class="btn-sm" href="' + esc(f.url) + '" target="_blank" rel="noopener">Open Full View</a>' +
+      '<a class="btn-sm" href="' + esc(viewUrl) + '" target="_blank" rel="noopener">Open Full View</a>' +
       '</div>' +
       '<div class="modal-preview" id="wipModalPreview"></div>'
     );
-    renderPreviewInto(document.getElementById("wipModalPreview"), { label: f.path, kind: f.kind, url: f.url, bytes: f.bytes });
+    renderPreviewInto(document.getElementById("wipModalPreview"), { label: f.path, kind: f.kind, url: viewUrl, bytes: f.bytes });
   }
 
   function openPieceModal(p) {
@@ -857,6 +956,7 @@
       '<span class="chip">' + esc(String(p.kind || "build").toUpperCase()) + '</span>' +
       '<span class="chip">' + esc(fmtTime(p.createdAt)) + '</span>' +
       (p.project ? '<span class="chip">Project: ' + esc(p.project) + '</span>' : '') +
+      solanaBadge(p.onChainAnchor || p.anchor) +
       '<a class="btn-sm" href="' + esc(viewUrl) + '" target="_blank" rel="noopener">Open Full View</a>' +
       '</div>' +
       '<div class="modal-preview" id="pieceModalPreview"></div>' +
@@ -907,7 +1007,7 @@
       '<div class="card-top"><span>' + esc(String(b.kind || "build").toUpperCase()) + '</span><span>' + esc(fmtTime(b.createdAt)) + '</span></div>' +
       '<h3 class="card-title">' + esc(clean(b.title)) + '</h3>' +
       '<p class="card-copy">' + esc(clean(b.summary || b.note || "")) + '</p>' +
-      '<span class="card-open">Open interactive preview</span>' +
+      '<div class="ev-chips">' + solanaBadge(b.onChainAnchor || b.anchor) + '<span class="card-open">Open interactive preview</span></div>' +
       '</article>'
     ).join("") : '<div class="empty-box">No published builds yet. Check Work in Progress to see what it is currently building.</div>';
     buildsGrid.querySelectorAll("[data-build-idx]").forEach((el) => {
@@ -922,7 +1022,7 @@
       '<div class="card-top"><span>' + esc(String(m.kind || "media").toUpperCase()) + '</span><span>' + esc(fmtTime(m.createdAt)) + '</span></div>' +
       '<h3 class="card-title">' + esc(clean(m.title)) + '</h3>' +
       '<p class="card-copy">' + esc(clean(m.summary || m.note || "")) + '</p>' +
-      '<span class="card-open">View media</span>' +
+      '<div class="ev-chips">' + solanaBadge(m.onChainAnchor || m.anchor) + '<span class="card-open">View media</span></div>' +
       '</article>'
     ).join("") : '<div class="empty-box">No published art or video drops yet.</div>';
     mediaGrid.querySelectorAll("[data-media-idx]").forEach((el) => {
@@ -936,7 +1036,7 @@
       '<div class="card-top"><span>' + esc(r.day ? ("Journal Day " + r.day) : String(r.kind || "research").toUpperCase()) + '</span><span>' + esc(fmtTime(r.createdAt || r.at)) + '</span></div>' +
       '<h3 class="card-title">' + esc(clean(r.title)) + '</h3>' +
       '<p class="card-copy">' + esc(clean(r.summary || r.body || r.note || "").slice(0, 260)) + '</p>' +
-      '<span class="card-open">Read full entry</span>' +
+      '<div class="ev-chips">' + solanaBadge(r.onChainAnchor || r.anchor) + '<span class="card-open">Read full entry</span></div>' +
       '</article>'
     ).join("") : '<div class="empty-box">No research notes or journal entries yet.</div>';
     researchGrid.querySelectorAll("[data-res-idx]").forEach((el) => {
@@ -944,7 +1044,7 @@
         const r = allResearch[Number(el.getAttribute("data-res-idx"))];
         if (r.viewUrl || r.artifactUrl) return openPieceModal(r);
         openModal(clean(r.title || "Journal Entry"),
-          '<div class="ev-chips"><span class="chip">' + esc(fmtTime(r.createdAt || r.at)) + '</span></div>' +
+          '<div class="ev-chips"><span class="chip">' + esc(fmtTime(r.createdAt || r.at)) + '</span>' + solanaBadge(r.onChainAnchor || r.anchor) + '</div>' +
           '<pre class="modal-pre">' + esc(clean(r.body || r.summary || r.note || "")) + '</pre>'
         );
       });
@@ -965,14 +1065,31 @@
       '<span class="chip">Reserve locked: $5.00</span>' +
       '</div></article>'
     ) : "";
-    const sessCards = sessions.map((s) =>
-      '<article class="card">' +
-      '<div class="card-top"><span>SESSION</span><span>' + esc(fmtTime(s.startedAt)) + '</span></div>' +
-      '<h3 class="card-title">' + esc(s.turns) + ' steps | ' + esc(fmtUsd(s.spentUsd, 4)) + ' USDC</h3>' +
-      '<p class="card-copy">Outcome: ' + esc(clean(s.stopReason || (s.running ? "running" : "completed"))) + (s.publishedCount ? " | Published: " + esc(s.publishedTitles.join(", ")) : "") + '</p>' +
-      '</article>'
-    ).join("");
-    sessionsGrid.innerHTML = (runwayCard + sessCards) || '<div class="empty-box">No completed sessions recorded yet.</div>';
+    const activeS = data.activeSession || null;
+    const acts = Array.isArray(data.activity) ? data.activity : [];
+    const sessCards = sessions.map((s) => {
+      const rows = acts.filter((a) => a.sessionId === s.id);
+      const isLive = Boolean(activeS && activeS.running && activeS.sessionId === s.id);
+      const turns = rows.map((a) => Number(a.turn)).filter((n) => Number.isFinite(n) && n > 0);
+      let steps = Math.max(turns.length ? Math.max.apply(null, turns) : 0, Number(s.turns || 0));
+      if (isLive) steps = Math.max(steps, Number(activeS.turn || 0));
+      let spent = Math.max(Number(s.spentUsd || 0), rows.reduce((acc, a) => acc + Number(a.costUsd || 0), 0));
+      if (isLive) spent = Math.max(spent, Number(activeS.sessionSpentUsd || 0));
+      const outcome = isLive ? "LIVE - BUILDING" : (!s.finishedAt ? "Restarted by an update" : clean(s.stopReason || "finished"));
+      return '<article class="card">' +
+        '<div class="card-top"><span>SESSION</span><span>' + esc(fmtTime(s.startedAt)) + '</span></div>' +
+        '<h3 class="card-title">' + esc(steps) + (steps === 1 ? ' step' : ' steps') + ' | ' + esc(fmtUsd(spent, 4)) + ' USDC</h3>' +
+        '<p class="card-copy">Status: ' + esc(outcome) + (s.publishedCount ? " | Published: " + esc(s.publishedTitles.join(", ")) : "") + '</p>' +
+        '</article>';
+    }).join("");
+    const anchors = Array.isArray(data.anchors) ? data.anchors : [];
+    const anchorCard = '<article class="card">' +
+      '<div class="card-top"><span>SOLANA MAINNET HASH CHAIN</span><span>' + (data.solanaAnchorLive ? 'LIVE' : 'STANDBY') + '</span></div>' +
+      '<h3 class="card-title">' + esc(String(data.anchorCount || anchors.length)) + ' Verified On-Chain Anchor' + ((data.anchorCount || anchors.length) === 1 ? '' : 's') + '</h3>' +
+      '<p class="card-copy">Every published creation, journal entry, self-upgrade, skill, and world update is SHA-256 hash-chained and inscribed onto Solana mainnet via the Memo Program.</p>' +
+      (anchors.length ? '<div class="ev-chips">' + anchors.slice(0, 6).map((an) => '<a class="chip ok" href="' + esc(an.solscanUrl || ("https://solscan.io/tx/" + an.txSignature)) + '" target="_blank" rel="noopener">#' + esc(an.seq) + ' ' + esc(an.kind) + ': ' + esc(String(an.title || an.id).slice(0, 22)) + '</a>').join("") + '</div>' : '') +
+      '</article>';
+    sessionsGrid.innerHTML = (anchorCard + runwayCard + sessCards) || '<div class="empty-box">No completed sessions recorded yet.</div>';
 
     const paymentsGrid = document.getElementById("paymentsGrid");
     paymentsGrid.innerHTML = payments.length ? payments.map((p) =>
@@ -988,7 +1105,9 @@
     // Capabilities strip
     const plugins = (data.plugins && data.plugins.plugins) || [];
     const skills = Array.isArray(data.skills) ? data.skills : [];
-    document.getElementById("capSummary").textContent = plugins.length + " runtime plugins | " + skills.length + " installed Agent Skills";
+    const upgrades = Array.isArray(data.upgrades) ? data.upgrades : [];
+    const anchoredUpgrades = upgrades.filter((u) => u.anchor && u.anchor.txSignature);
+    document.getElementById("capSummary").textContent = plugins.length + " runtime plugins | " + skills.length + " installed Agent Skills | " + (data.anchorCount || 0) + " Solana anchors";
     document.getElementById("capPills").innerHTML = plugins.map((p) =>
       '<span class="chip ' + (p.status === "active" ? "ok" : "") + '">' + esc(p.name) + ' (' + esc(p.status) + ')</span>'
     ).join("");

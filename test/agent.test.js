@@ -156,14 +156,27 @@ try {
     assert.ok(!envCheck.stdout.includes("KEY") && !envCheck.stdout.includes("TOKEN"));
   });
 
-  await test("Solana anchor computes deterministic SHA-256 and dry-run memo payload", async () => {
+  await test("Solana anchor computes deterministic SHA-256, hash-chained memo format, and dry-run fallback", async () => {
+    const chainDir = path.join(tmp, "anchor-chain-test");
     const piece = { id: "world-2026-12-18-abcd", title: "Sanctuary", kind: "world", html: "<html>ok</html>" };
-    const a1 = await anchorCreationProof(piece, { live: false });
-    const a2 = await anchorCreationProof(piece, { live: false });
+    const a1 = await anchorCreationProof(piece, { live: false, kind: "creation", dataDir: chainDir });
+    const a2 = await anchorCreationProof(piece, { live: false, kind: "creation", dataDir: chainDir });
     assert.equal(a1.sha256, a2.sha256);
     assert.equal(a1.sha256.length, 64);
     assert.equal(a1.status, "dry-run");
-    assert.equal(a1.memo, `singularity-mind:creation:${piece.id}:${a1.sha256}`);
+    assert.equal(a1.seq, 1);
+    assert.equal(a1.memo, `singularity-core:v1|1|creation:${piece.id}`.replace("creation:", "creation|") + `|sha256:${a1.sha256.slice(0, 16)}|prev:0000000000000000`);
+    assert.ok(Buffer.byteLength(a1.memo, "utf8") < 566);
+
+    // Advance chain in dry-run test mode to verify deterministic hash chaining across records
+    const c1 = await anchorCreationProof(piece, { live: true, kind: "creation", dataDir: chainDir, advanceChainInDryRun: true });
+    assert.equal(c1.status, "dry-run");
+    assert.equal(c1.seq, 1);
+    const j1 = await anchorCreationProof({ id: "journal-1", title: "Log 1", kind: "journal", body: "Built burn ledger" }, { live: true, kind: "journal", dataDir: chainDir, advanceChainInDryRun: true });
+    assert.equal(j1.status, "dry-run");
+    assert.equal(j1.seq, 2);
+    assert.equal(j1.prevHash, c1.sha256);
+    assert.equal(j1.memo, `singularity-core:v1|2|journal|journal-1|sha256:${j1.sha256.slice(0, 16)}|prev:${c1.sha256.slice(0, 16)}`);
   });
 
   await test("Living World tools set backdrop, place locations with Solana anchor, enforce safety, and log requests", async () => {

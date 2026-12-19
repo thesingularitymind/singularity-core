@@ -16,6 +16,7 @@ import { listSkills } from "./skills-manager.js";
 import { evaluateSurvivalTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
 import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
+import { readOnchainAnchors, readChainHead, isSolanaAnchorLiveEnabled } from "./anchor.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -264,6 +265,7 @@ function listProjectFiles() {
           bytes: st.size,
           updatedAt: st.mtime.toISOString(),
           url: "/api/mind/studio/projects/file?path=" + encodeURIComponent(r),
+          viewUrl: "/api/mind/studio/projects/view/" + r.split("/").map(encodeURIComponent).join("/"),
         });
       }
     }
@@ -331,6 +333,8 @@ const server = http.createServer(async (req, res) => {
       const survival = evaluateSurvivalTier(cachedUsdc);
       const runway = await getCoinRunway({ usdcBalance: cachedUsdc });
       const skills = listSkills({ dataDir: DATA_DIR });
+      const anchors = readOnchainAnchors(DATA_DIR, 100);
+      const chainHead = readChainHead(DATA_DIR);
       const paused = isAutonomousPaused();
       const wipFiles = listProjectFiles();
       const normalizedPieces = (snap.pieces || []).map((piece) => ({
@@ -348,6 +352,10 @@ const server = http.createServer(async (req, res) => {
         budget: budgetSummary(),
         wallet: liveWallet || journalWallet(),
         skills,
+        anchors,
+        anchorCount: Math.max(anchors.length, Number(chainHead.seq || 0)),
+        chainHead,
+        solanaAnchorLive: isSolanaAnchorLiveEnabled(),
         survival,
         runway,
         coinMarket: runway.market,
@@ -427,6 +435,38 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/mind/studio/projects" && (m === "GET" || m === "HEAD")) {
       const files = listProjectFiles();
       return sendJson({ ok: true, count: files.length, files });
+    }
+
+    if (p.startsWith("/api/mind/studio/projects/view/") && (m === "GET" || m === "HEAD")) {
+      let rel;
+      try {
+        rel = p.slice("/api/mind/studio/projects/view/".length).split("/").map((seg) => decodeURIComponent(seg)).join("/").replace(/^\/+/, "");
+      } catch {
+        return notFound();
+      }
+      if (!rel || rel.includes("..") || rel.includes("\0") || BLOCKED_PROJECT_FILE.test(rel)) return notFound();
+      const parts = rel.split("/").filter(Boolean);
+      if (!parts.length || parts.some((seg) => seg.startsWith(".") || SKIP_PROJECT_DIRS.has(seg))) return notFound();
+      const base = path.resolve(DATA_DIR, "studio", "projects");
+      let full = safeJoin(base, parts.join("/"));
+      if (!full || !existsSync(full)) return notFound();
+      if (statSync(full).isDirectory()) {
+        full = path.join(full, "index.html");
+        if (!existsSync(full) || !statSync(full).isFile()) return notFound();
+      } else if (!statSync(full).isFile()) {
+        return notFound();
+      }
+      const ext = path.extname(full).slice(1).toLowerCase();
+      const isHtml = ext === "html" || ext === "htm";
+      const headers = {
+        ...cors,
+        "content-type": isHtml ? "text/html; charset=utf-8" : (TYPES[ext] || "application/octet-stream"),
+        "cache-control": "no-cache",
+      };
+      if (isHtml) {
+        headers["content-security-policy"] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app";
+      }
+      return sendFile(res, full, headers, m);
     }
 
     if (p === "/api/mind/studio/projects/file" && (m === "GET" || m === "HEAD")) {
