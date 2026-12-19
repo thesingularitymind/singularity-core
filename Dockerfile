@@ -7,6 +7,7 @@ FROM node:24-bookworm-slim
 ENV DEBIAN_FRONTEND=noninteractive
 ENV NODE_ENV=production
 ENV MIND_DATA_DIR=/data
+ENV LIBGL_ALWAYS_SOFTWARE=1
 
 # 1. Core creative, 3D, CAD, shader, audio, and browser inspection packages
 RUN apt-get update && apt-get install -y --no-install-recommends \

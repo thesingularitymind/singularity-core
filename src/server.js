@@ -14,6 +14,7 @@ import { openOwnerNotes, verifyOwnerToken } from "./owner-notes.js";
 import { pathToFileURL } from "node:url";
 import { listSkills } from "./skills-manager.js";
 import { evaluateSurvivalTier } from "./survival-tiers.js";
+import { getCoinRunway } from "./coin-runway.js";
 import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -76,7 +77,13 @@ const schedule = {
 
 function log(...a) { console.log("[mind-server]", ...a); }
 
+function isAutonomousPaused() {
+  const v = String(process.env.MIND_AUTONOMOUS_PAUSED || "").trim().toLowerCase();
+  return v === "1" || v === "true" || v === "yes";
+}
+
 function runSession(reason) {
+  if (isAutonomousPaused()) { log("skip session (" + reason + "): MIND_AUTONOMOUS_PAUSED is active"); return false; }
   if (schedule.running) return false;
   const hasX402 = Boolean(process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1");
   if (!process.env.XAI_API_KEY && !hasX402) { log("skip session (" + reason + "): neither XAI_API_KEY nor x402 wallet configured"); return false; }
@@ -84,8 +91,6 @@ function runSession(reason) {
   schedule.lastRunAt = new Date().toISOString();
   schedule.runs++;
   log("starting autonomous session (" + reason + ")");
-  const studio = openStudioStore(DATA_DIR);
-  studio.logActivity({ action: "Autonomous session started (" + reason + ")", tool: "scheduler", plugin: "Mind Runtime", status: "done" });
   const child = spawn(process.execPath, [path.join(ROOT, "src", "run-studio.js"), "--data", DATA_DIR], {
     cwd: ROOT,
     env: { ...process.env, MIND_DATA_DIR: DATA_DIR },
@@ -105,12 +110,16 @@ function runSession(reason) {
       ? { ok: parsed.ok, skipped: parsed.skipped, reason: parsed.reason, turns: parsed.turns, published: (parsed.published || []).length }
       : { ok: code === 0, exitCode: code };
     log("session finished", JSON.stringify(schedule.lastResult));
-    try {
-      openStudioStore(DATA_DIR).logActivity({
-        action: "Autonomous session finished" + (schedule.lastResult.published ? " (" + schedule.lastResult.published + " published)" : ""),
-        tool: "scheduler", plugin: "Mind Runtime", status: schedule.lastResult.ok || schedule.lastResult.skipped ? "done" : "error",
-      });
-    } catch {}
+    if (!schedule.lastResult.skipped) {
+      try {
+        const pubCount = schedule.lastResult.published || 0;
+        const turnCount = schedule.lastResult.turns || 0;
+        openStudioStore(DATA_DIR).logActivity({
+          action: "Session ended after " + turnCount + " turns" + (pubCount ? " (" + pubCount + " published)" : ""),
+          tool: "scheduler", plugin: "Mind Runtime", status: schedule.lastResult.ok ? "done" : "error",
+        });
+      } catch {}
+    }
   });
   return true;
 }
@@ -119,7 +128,8 @@ function startScheduler() {
   const studio = openStudioStore(DATA_DIR);
   const startupEnabled = process.env.MIND_STARTUP_RUN !== "0";
   const startupHasX402 = Boolean(process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1");
-  if (startupEnabled && (process.env.XAI_API_KEY || startupHasX402) && studio.pieces().length === 0) {
+  if (isAutonomousPaused()) { log("autonomous sessions paused (MIND_AUTONOMOUS_PAUSED=true)"); }
+  if (!isAutonomousPaused() && startupEnabled && (process.env.XAI_API_KEY || startupHasX402) && studio.pieces().length === 0) {
     setTimeout(() => runSession("startup, no creations yet"), 5000);
   }
   if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
@@ -140,17 +150,17 @@ function startScheduler() {
       let lastKnownUsdc = 0;
       const pollMs = Math.max(15000, Number(process.env.MIND_FUNDING_POLL_MS || 60000));
       setInterval(async () => {
-        if (schedule.running) return;
+        if (schedule.running || isAutonomousPaused()) return;
         try {
           const b = await readWalletBudget({ owner: wakeOwner, rpcUrl: process.env.SOLANA_RPC_URL || undefined });
           const bal = Number(b.usdc || 0);
           const wasDormant = lastKnownUsdc <= 0.01;
           lastKnownUsdc = bal;
           if (wasDormant && bal > 0.01) {
-            log("funding detected: $" + bal.toFixed(2) + " USDC — waking up immediately");
+            log("funding detected: $" + bal.toFixed(2) + " USDC, waking up immediately");
             try {
               openStudioStore(DATA_DIR).logActivity({
-                action: "Funding detected ($" + bal.toFixed(2) + " USDC) — waking up to build live",
+                action: "Funding detected ($" + bal.toFixed(2) + " USDC), waking up to build live",
                 tool: "funding-watcher",
                 plugin: "Solana x402",
                 status: "done",
@@ -210,6 +220,58 @@ function listArtifacts() {
   return out;
 }
 
+const SKIP_PROJECT_DIRS = new Set(["node_modules", "__pycache__", ".git", ".cache", "venv", ".venv"]);
+const BLOCKED_PROJECT_FILE = /(?:^|\/)(?:\.env|.*(?:secret|token|private[_-]?key|credentials).*\.(?:json|txt|env|pem|key))$/i;
+
+function classifyProjectFile(ext) {
+  if (ext === "html" || ext === "htm") return "html";
+  if (["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext)) return "image";
+  if (["mp4", "webm"].includes(ext)) return "video";
+  if (["mp3", "wav", "ogg", "mid"].includes(ext)) return "audio";
+  if (["glb", "gltf", "stl", "obj", "rbxl", "rbxlx"].includes(ext)) return "model";
+  if (["py", "js", "mjs", "ts", "css", "json", "glsl", "frag", "vert", "sh", "scad", "lua"].includes(ext)) return "code";
+  if (["md", "txt", "csv", "log"].includes(ext)) return "text";
+  return "other";
+}
+
+function listProjectFiles() {
+  const dir = path.join(DATA_DIR, "studio", "projects");
+  if (!existsSync(dir)) return [];
+  const out = [];
+  const walk = (d, rel) => {
+    let entries;
+    try { entries = readdirSync(d, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const name = ent.name;
+      if (name.startsWith(".")) continue;
+      const r = rel ? rel + "/" + name : name;
+      if (ent.isDirectory()) {
+        if (SKIP_PROJECT_DIRS.has(name)) continue;
+        walk(path.join(d, name), r);
+      } else if (ent.isFile()) {
+        if (BLOCKED_PROJECT_FILE.test(r)) continue;
+        let st;
+        try { st = statSync(path.join(d, name)); } catch { continue; }
+        const ext = path.extname(name).slice(1).toLowerCase();
+        const project = r.includes("/") ? r.split("/")[0] : "root";
+        out.push({
+          path: r,
+          project,
+          name,
+          ext,
+          kind: classifyProjectFile(ext),
+          bytes: st.size,
+          updatedAt: st.mtime.toISOString(),
+          url: "/api/mind/studio/projects/file?path=" + encodeURIComponent(r),
+        });
+      }
+    }
+  };
+  walk(dir, "");
+  out.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  return out.slice(0, 200);
+}
+
 // ---------- server ----------
 mkdirSync(DATA_DIR, { recursive: true });
 const studio = openStudioStore(DATA_DIR);
@@ -266,26 +328,42 @@ const server = http.createServer(async (req, res) => {
         }
       }
       const survival = evaluateSurvivalTier(cachedUsdc);
+      const runway = await getCoinRunway({ usdcBalance: cachedUsdc });
       const skills = listSkills({ dataDir: DATA_DIR });
+      const paused = isAutonomousPaused();
+      const wipFiles = listProjectFiles();
+      const normalizedPieces = (snap.pieces || []).map((piece) => ({
+        ...piece,
+        viewUrl: piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
+        artifactUrl: piece.artifactUrl || piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
+      }));
       return sendJson({
         ...snap,
-        creations: snap.pieces,
+        pieces: normalizedPieces,
+        creations: normalizedPieces,
         artifacts: listArtifacts(),
+        wipFiles,
+        sessions: snap.sessions || [],
         budget: budgetSummary(),
         wallet: liveWallet || journalWallet(),
         skills,
         survival,
+        runway,
+        coinMarket: runway.market,
+        paused,
         reviews: snap.reviews || [],
         x402Payments,
         computeSummary,
         totalUsdcSpent: computeSummary.totalUsdcSpent,
         liveUsdcBalance: cachedUsdc,
         activeSession: snap.activeSession || null,
-        liveStatus: (schedule.running || (snap.activeSession && snap.activeSession.running))
-          ? "BUILDING LIVE"
-          : (cachedUsdc > 0.01 ? "AWAKE" : "WAITING FOR FUNDING"),
+        liveStatus: paused
+          ? "PAUSED"
+          : (schedule.running || (snap.activeSession && snap.activeSession.running))
+            ? "BUILDING LIVE"
+            : (cachedUsdc > 0.01 ? "AWAKE" : "WAITING FOR FUNDING"),
         billingMode: process.env.MIND_BILLING_MODE || (process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1" ? "x402" : "xai"),
-        scheduler: { enabled: schedule.enabled, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: schedule.nextRunAt },
+        scheduler: { enabled: schedule.enabled && !paused, paused, intervalHours: schedule.intervalHours, running: schedule.running, lastRunAt: schedule.lastRunAt, nextRunAt: paused ? null : schedule.nextRunAt },
       });
     }
 
@@ -319,6 +397,70 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === "/api/mind/studio/feedback" && m === "GET") return sendJson({ feedback: studio.feedback() });
+
+    if (p === "/api/mind/studio/projects" && (m === "GET" || m === "HEAD")) {
+      const files = listProjectFiles();
+      return sendJson({ ok: true, count: files.length, files });
+    }
+
+    if (p === "/api/mind/studio/projects/file" && (m === "GET" || m === "HEAD")) {
+      const rel = String(u.searchParams.get("path") || "").replace(/^\/+/, "");
+      if (!rel || rel.includes("..") || rel.includes("\0") || BLOCKED_PROJECT_FILE.test(rel)) return notFound();
+      const parts = rel.split("/");
+      if (parts.some((seg) => seg.startsWith(".") || SKIP_PROJECT_DIRS.has(seg))) return notFound();
+      const base = path.resolve(DATA_DIR, "studio", "projects");
+      const full = safeJoin(base, rel);
+      if (!full || !existsSync(full) || !statSync(full).isFile()) return notFound();
+      const ext = path.extname(full).slice(1).toLowerCase();
+      const isHtml = ext === "html" || ext === "htm";
+      return sendFile(res, full, {
+        ...cors,
+        "content-type": isHtml ? "text/html; charset=utf-8" : (TYPES[ext] || "text/plain; charset=utf-8"),
+        "content-security-policy": isHtml
+          ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app"
+          : "default-src 'none'; sandbox; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app",
+        "cache-control": "no-cache",
+      }, m);
+    }
+
+    const pieceMatch = p.match(/^\/api\/mind\/studio\/pieces\/([A-Za-z0-9_.-]+)$/);
+    if (pieceMatch && (m === "GET" || m === "HEAD")) {
+      const piece = studio.getPiece(pieceMatch[1]);
+      if (!piece) return notFound();
+      const frameCsp = "frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app";
+      if (piece.html) {
+        const buf = Buffer.from(String(piece.html), "utf8");
+        res.writeHead(200, {
+          ...BASE_HEADERS, ...cors,
+          "content-type": "text/html; charset=utf-8",
+          "content-length": buf.length,
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts; " + frameCsp,
+          "cache-control": "public, max-age=60",
+        });
+        return res.end(m === "HEAD" ? undefined : buf);
+      }
+      const dataUri = piece.imageDataUri || piece.mediaDataUri || piece.modelDataUri || piece.downloadDataUri || "";
+      const dm = String(dataUri).match(/^data:([^;]+);base64,(.+)$/);
+      if (dm) {
+        const buf = Buffer.from(dm[2], "base64");
+        res.writeHead(200, {
+          ...BASE_HEADERS, ...cors,
+          "content-type": dm[1],
+          "content-length": buf.length,
+          "content-security-policy": "default-src 'none'; sandbox; " + frameCsp,
+          "cache-control": "public, max-age=60",
+        });
+        return res.end(m === "HEAD" ? undefined : buf);
+      }
+      const txt = Buffer.from(String(piece.body || piece.note || piece.summary || ""), "utf8");
+      res.writeHead(200, {
+        ...BASE_HEADERS, ...cors,
+        "content-type": "text/plain; charset=utf-8",
+        "content-length": txt.length,
+        "cache-control": "public, max-age=60",
+      });
+      return res.end(m === "HEAD" ? undefined : txt);
+    }
 
     const artMatch = p.match(/^\/api\/mind\/studio\/artifacts\/(.+)$/);
     if (artMatch && (m === "GET" || m === "HEAD")) {

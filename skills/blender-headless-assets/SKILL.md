@@ -21,3 +21,7 @@ repo:
 ## Export & Studio Renders
 - Export web-ready assets via `bpy.ops.export_scene.gltf(filepath=out, export_format='GLB', export_apply=True)`.
 - For studio preview stills, place a 3-point area light rig (warm amber key, cool slate rim, soft overhead fill), set Cycles CPU denoised samples (32 to 64) or EEVEE Next, and render 1280x720 PNGs to the project assets folder.
+
+## Headless Linux Rendering Note
+- Always prefer `scene.render.engine = 'CYCLES'` with `scene.cycles.device = 'CPU'` and `scene.cycles.samples = 32` (with denoising) for fast, reliable headless renders without GPU/EGL issues.
+- `blender_run` automatically wraps Blender in `xvfb-run` with `LIBGL_ALWAYS_SOFTWARE=1` so even EEVEE works when needed, though Cycles CPU is cleaner and faster.

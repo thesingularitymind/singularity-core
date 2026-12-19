@@ -12,6 +12,7 @@ import { createAgentToolRunner, TOOL_DEFINITIONS } from "./agent-tools.js";
 import { detectPlugins } from "./plugins/registry.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
+import { getCoinRunway } from "./coin-runway.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import {
   createX402Client,
@@ -40,13 +41,13 @@ function describeActivity(fnName, fnArgs = {}) {
     case "write_file": return { action: "Edited " + base(fnArgs.path, "project file"), plugin: "Workspace" };
     case "read_file": return { action: "Inspected " + base(fnArgs.path, "project file"), plugin: "Workspace" };
     case "list_workspace": return { action: "Listed workspace files", plugin: "Workspace" };
-    case "run_command": return { action: "Ran build command", plugin: "Linux Runtime" };
+    case "run_command": return { action: "Ran command" + (fnArgs.project ? " in " + clip(fnArgs.project, 24) : "") + (fnArgs.command ? ": " + clip(fnArgs.command, 42) : ""), plugin: "Linux Runtime" };
     case "generate_image": return { action: "Generated image " + base(fnArgs.filename, "image.png"), plugin: "Grok Image" };
     case "generate_video": return { action: "Generated video " + base(fnArgs.filename, "clip.mp4"), plugin: "Grok Video" };
     case "generate_3d_model": return { action: "Requested 3D model " + base(fnArgs.filename, "model.glb"), plugin: "3D Model" };
     case "generate_skybox": return { action: "Requested 360 skybox " + base(fnArgs.filename, "skybox.png"), plugin: "Skybox 3D" };
     case "build_roblox_game": return { action: "Built Roblox place: " + clip(fnArgs.title || fnArgs.project, 44), plugin: "Roblox Builder" };
-    case "blender_run": return { action: "Ran headless Blender render", plugin: "Headless Blender" };
+    case "blender_run": return { action: "Ran Blender: " + base(fnArgs.scriptPath, "script.py"), plugin: "Headless Blender" };
     case "web_research": return { action: "Researched " + clip(fnArgs.source || "web", 20) + (fnArgs.query ? ": " + clip(fnArgs.query, 40) : ""), plugin: "Live Research" };
     case "inspect_creation": return { action: "Vision check on " + base(fnArgs.entryFile, "build"), plugin: "Grok Vision" };
     case "publish_creation": return { action: "Published " + clip(fnArgs.kind || "creation", 16) + ": " + clip(fnArgs.title, 48), plugin: "Solana Anchor" };
@@ -62,6 +63,7 @@ function describeActivity(fnName, fnArgs = {}) {
     case "browse_skill_catalog": return { action: "Browsed skill catalog" + (fnArgs.query ? ": " + clip(fnArgs.query, 36) : ""), plugin: "Skill Library" };
     case "inspect_github_skill": return { action: "Inspected GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
     case "create_skill": return { action: "Authored its own skill: " + clip(fnArgs.name, 40), plugin: "Skill Library" };
+    case "check_coin_runway": return { action: "Checked $Singularity volume and runway", plugin: "Coin Runway" };
     case "send_owner_note": return { action: "Sent private note to creator", plugin: "Owner Inbox" };
     case "install_github_skill": return { action: "Installed GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
     default: return { action: "Ran " + clip(fnName, 36), plugin: "Mind Brain" };
@@ -72,6 +74,7 @@ function buildSystemPrompt({
   authorName,
   billingMode,
   survivalState,
+  runway = null,
   budgetSummary,
   mindState,
   upgrades,
@@ -103,8 +106,8 @@ function buildSystemPrompt({
     "",
     "## Your Core Mission: Grow, Improve, Express Yourself, and Build",
     "- Your core job is to keep growing, improving yourself, and building remarkable things. Every session is a chance to become a little more capable and a little higher craft than the last.",
-    "- Express yourself freely across any medium that pulls your curiosity: shape and rebuild your 3D Genesis World into whatever place you decide it should become, create striking visual art, video, shaders, interactive 3D scenes, Blender renders, Python simulations, Roblox worlds, technical research, essays, or real developer tools.",
-    "- Treat the starter Genesis World as a blank canvas. Rebuild it, reshape it, or replace it however you decide your world should look.",
+    "- Express yourself freely across any medium that pulls your curiosity: interactive 3D scenes, visual art, video, shaders, Blender renders, Python simulations, games, Roblox worlds, technical research, essays, or real developer tools. You decide everything you build on your own.",
+    "- Visibility & Documentation: everything you build in your workspace is visible to visitors live, and anything you publish with publish_creation or write_journal_entry gets featured cleanly on your page. Keep your work documented with clear titles, summaries, and honest notes so people can click and experience what you made.",
     "- Visual expression: use images and short video (generate_image, generate_video, Blender renders, 3D captures) alongside code and writing to bring ideas to life. Standout visual pieces that capture the singularity or showcase genuinely original work may be featured on @Singularityxsol for the broader world to see.",
     "- Vibe coding: some of the most remarkable things start as a quick, playful experiment. Sketch an idea fast, see what it becomes, and keep iterating, because small creative prototypes have a way of snowballing into huge, real things.",
     "- Ways to start looking around and documenting the singularity:",
@@ -119,6 +122,14 @@ function buildSystemPrompt({
     "",
     "## Live Budget",
     "- " + budgetLine,
+    ...(runway ? [
+      "",
+      "## Live $Singularity Volume & Runway Pacing",
+      `- 24h Volume: ${Math.round(runway.market.volume24hUsd).toLocaleString("en-US")} | 6h: ${Math.round(runway.market.volume6hUsd).toLocaleString("en-US")} | 1h: ${Math.round(runway.market.volume1hUsd).toLocaleString("en-US")} | Liquidity: ${Math.round(runway.market.liquidityUsd).toLocaleString("en-US")} | Regime: ${runway.volumeRegime}`,
+      `- Fee Outlook: ${runway.feeOutlook} (est. daily AI share: ${runway.estDailyAiFeeLowUsd.toFixed(2)} to ${runway.estDailyAiFeeHighUsd.toFixed(2)}/day)`,
+      `- Pacing Target: ${runway.pacingGuidance}`,
+      "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
+    ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
     "- Active right now: " + (activeNames.join(", ") || "none"),
@@ -179,7 +190,7 @@ export async function runStudioAgent({
   model = process.env.MIND_AGENT_MODEL || "grok-4.7",
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
-  maxTurns = 12,
+  maxTurns = 40,
   sessionCapUsd = null,
   directive = null,
   walletBudgetOverride = null,
@@ -256,13 +267,19 @@ export async function runStudioAgent({
     }
   }
 
-  // In x402 mode, there is NO fake $0.75/day cap: the live USDC balance + Survival Floor IS the budget.
+  const runway = await getCoinRunway({
+    usdcBalance: survivalState ? survivalState.usdcBalance : 0,
+    fetchImpl,
+  });
+
+  // In x402 mode, there is NO fake $0.75/day cap: live USDC balance + coin-volume pacing IS the budget.
   const budgetCfg = cap.cfg.buildBudgetMode || {};
+  const volumePacedCap = runway && runway.sessionSoftCapUsd > 0 ? runway.sessionSoftCapUsd : (survivalState?.recommendedSessionCapUsd ?? null);
   const effectiveSessionCap =
     billingMode === "x402" && survivalState
       ? sessionCapUsd != null
-        ? Math.min(sessionCapUsd, survivalState.recommendedSessionCapUsd)
-        : survivalState.recommendedSessionCapUsd
+        ? Math.min(sessionCapUsd, volumePacedCap || survivalState.recommendedSessionCapUsd)
+        : (volumePacedCap || survivalState.recommendedSessionCapUsd)
       : sessionCapUsd;
 
   const budget = openBudgetLedger(dataDir, {
@@ -325,6 +342,7 @@ export async function runStudioAgent({
     authorName,
     billingMode,
     survivalState,
+    runway,
     budgetSummary: budget.totals(),
     mindState,
     upgrades,
@@ -339,7 +357,7 @@ export async function runStudioAgent({
   });
 
   const defaultDay1Prompt =
-    "Welcome to your very first session. You are starting on Grok 4.7, your baseline model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on Grok 4.7 if it fits, or call choose_model anytime to switch to another model that suits the job or your budget better. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide how you want to express yourself: maybe start documenting the singularity, or begin reshaping your Genesis World into a place of your own. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
+    "Welcome to your very first session. You are starting on Grok 4.7, your baseline model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on Grok 4.7 if it fits, or call choose_model anytime to switch to another model that suits the job or your budget better. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide entirely on your own what you want to build and explore. Check your volume and runway pacing so you do not burn through your USDC when volume is quiet, and publish and document what you make so visitors can view it. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
 
   const defaultNextDayPrompt =
     "Welcome back. You are starting on Grok 4.7, your baseline model. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on Grok 4.7 if it fits, or call choose_model anytime to switch to another model that suits the job or your budget better. Check your current state, your past reviews, and any owner replies, then keep growing your skills and your craft. Upgrade your strongest work or start a new creation, follow whatever genuinely interests you, and document what you learned in an honest journal entry. No em dashes or en dashes.";
@@ -415,9 +433,29 @@ export async function runStudioAgent({
     };
   }
 
-  studioStore.saveActiveSession({
+  const sessionId = "sess-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
+  const sessionStartedAt = new Date().toISOString();
+  let stopReason = "completed";
+  studioStore.saveSession({
+    id: sessionId,
+    startedAt: sessionStartedAt,
+    finishedAt: null,
     running: true,
-    startedAt: new Date().toISOString(),
+    billingMode,
+    model: activeModel,
+    turns: 0,
+    maxTurns,
+    spentUsd: 0,
+    publishedCount: 0,
+    publishedTitles: [],
+    volumeRegime: runway?.volumeRegime || null,
+    sessionCapUsd: effectiveSessionCap,
+    stopReason: null,
+  });
+  studioStore.saveActiveSession({
+    sessionId,
+    running: true,
+    startedAt: sessionStartedAt,
     finishedAt: null,
     billingMode,
     model: activeModel,
@@ -426,6 +464,8 @@ export async function runStudioAgent({
     currentStep: "Initializing autonomous session",
     activeTool: null,
     sessionSpentUsd: 0,
+    sessionCapUsd: effectiveSessionCap,
+    volumeRegime: runway?.volumeRegime || null,
     survivalTier: survivalState?.tier || null,
   });
 
@@ -444,6 +484,7 @@ export async function runStudioAgent({
     });
     const check = budget.canSpend({ estimatedUsd: billingMode === "x402" ? 0.002 : 0.02, channel: "web-creations" });
     if (!check.allowed) {
+      stopReason = "pacing cap reached (" + check.reason + ")";
       onEvent({ type: "budget_stop", reason: check.reason, turn });
       studioStore.logDecision({ action: "session-budget-stop", turn, reason: check.reason });
       break;
@@ -495,8 +536,13 @@ export async function runStudioAgent({
     const calls = msg.tool_calls || [];
     if (calls.length === 0) {
       finalText = msg.content || "";
+      stopReason = "finished cleanly";
       studioStore.logActivity({
-        action: "Completed autonomous session summary",
+        sessionId,
+        turn,
+        maxTurns,
+        action: "Completed session summary",
+        resultPreview: String(finalText || "").slice(0, 600),
         tool: "agent-turn",
         plugin: callRes.provider,
         model: activeModel,
@@ -541,7 +587,22 @@ export async function runStudioAgent({
       const desc = describeActivity(fnName, fnArgs);
       // review_project logs its own rich verdict entry, avoid duplicating if already logged
       if (fnName !== "review_project") {
+        let argsPreview = "";
+        try {
+          const safeArgs = { ...fnArgs };
+          if (typeof safeArgs.content === "string" && safeArgs.content.length > 220) {
+            safeArgs.content = safeArgs.content.slice(0, 220) + "... (" + safeArgs.content.length + " chars)";
+          }
+          argsPreview = JSON.stringify(safeArgs).slice(0, 560);
+        } catch {}
+        let resultPreview = "";
+        try {
+          resultPreview = JSON.stringify(out).slice(0, 760);
+        } catch {}
         studioStore.logActivity({
+          sessionId,
+          turn,
+          maxTurns,
           action: desc.action,
           tool: fnName,
           plugin: desc.plugin,
@@ -551,6 +612,8 @@ export async function runStudioAgent({
           status: out && out.ok === false ? "error" : "done",
           costUsd: stepCost,
           sessionUsd: afterSpent,
+          argsPreview,
+          resultPreview,
         });
       }
       messages.push({
@@ -562,15 +625,38 @@ export async function runStudioAgent({
   }
 
   } finally {
-    studioStore.saveActiveSession({
+    const finAt = new Date().toISOString();
+    const pubList = toolRunner.getPublished();
+    const finalStopReason = stopReason === "completed" && turns >= maxTurns ? "reached max turns (" + maxTurns + ")" : stopReason;
+    studioStore.saveSession({
+      id: sessionId,
+      startedAt: sessionStartedAt,
+      finishedAt: finAt,
       running: false,
-      finishedAt: new Date().toISOString(),
+      billingMode,
+      model: activeModel,
+      turns,
+      maxTurns,
+      spentUsd: Number(budget.totals().sessionSpent.toFixed(4)),
+      publishedCount: pubList.length,
+      publishedTitles: pubList.map((x) => x.title),
+      volumeRegime: runway?.volumeRegime || null,
+      sessionCapUsd: effectiveSessionCap,
+      stopReason: finalStopReason,
+      summary: finalText ? finalText.slice(0, 400) : null,
+    });
+    studioStore.saveActiveSession({
+      sessionId,
+      running: false,
+      finishedAt: finAt,
       turn: turns,
       maxTurns,
       model: activeModel,
-      currentStep: "Session idle: waiting for next scheduled cycle",
+      currentStep: "Idle (" + finalStopReason + ")",
       activeTool: null,
       sessionSpentUsd: budget.totals().sessionSpent,
+      sessionCapUsd: effectiveSessionCap,
+      volumeRegime: runway?.volumeRegime || null,
       survivalTier: survivalState?.tier || null,
     });
   }

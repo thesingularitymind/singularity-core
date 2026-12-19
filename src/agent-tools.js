@@ -13,6 +13,7 @@ import { anchorCreationProof } from "./anchor.js";
 import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js";
 import { modelCatalog, selectModel } from "./model-router.js";
 import { openOwnerNotes } from "./owner-notes.js";
+import { getCoinRunway } from "./coin-runway.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 
 const BLOCKED_CMD_PATTERNS = [
@@ -686,6 +687,19 @@ export const TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "check_coin_runway",
+      description: "Check live $Singularity trading volume (1h/6h/24h), liquidity, market cap, estimated daily creator fee inflows, current USDC balance, and recommended session pacing target so you can build continuously without burning through your treasury.",
+      parameters: {
+        type: "object",
+        properties: {
+          forceRefresh: { type: "boolean", description: "Bypass 60s cache to fetch fresh market data." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "send_owner_note",
       description: "Send a private note, request, alert, or milestone update directly to your creator's private inbox. Use this when you have a concrete request (API key, tool unlock, integration), hit a blocker, want feedback on an idea, or ship a major milestone.",
       parameters: {
@@ -723,7 +737,8 @@ export function createAgentToolRunner({
   const published = [];
 
   async function runVisionCritique(pngPath, contextLabel) {
-    if (!apiKey || !existsSync(pngPath)) return { skipped: true, critique: "Vision skipped (no API key or screenshot)." };
+    const visKey = apiKey || process.env.XAI_API_KEY;
+    if (!visKey || !existsSync(pngPath)) return { skipped: true, critique: "Vision skipped (no API key or screenshot)." };
     const check = budget.canSpend({ estimatedUsd: 0.03, channel: "web-creations" });
     if (!check.allowed) return { skipped: true, critique: `Vision skipped: ${check.reason}` };
 
@@ -732,7 +747,7 @@ export function createAgentToolRunner({
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${apiKey}`,
+        authorization: `Bearer ${visKey}`,
       },
       body: JSON.stringify({
         model: visionModel,
@@ -830,7 +845,8 @@ export function createAgentToolRunner({
       }
 
       if (name === "generate_image") {
-        if (!apiKey) return { ok: false, error: "XAI_API_KEY not configured" };
+        const imgKey = apiKey || process.env.XAI_API_KEY;
+        if (!imgKey) return { ok: false, error: "XAI_API_KEY not configured" };
         const est = estimateImageCost(imageModel, 1);
         const check = budget.canSpend({ estimatedUsd: est, channel: "art" });
         if (!check.allowed) return { ok: false, error: `Budget blocked: ${check.reason}` };
@@ -846,7 +862,7 @@ export function createAgentToolRunner({
           method: "POST",
           headers: {
             "content-type": "application/json",
-            authorization: `Bearer ${apiKey}`,
+            authorization: `Bearer ${imgKey}`,
           },
           body: JSON.stringify({
             model: usedModel,
@@ -913,9 +929,25 @@ export function createAgentToolRunner({
         const projDir = safeProjectPath(projectsRoot, args.project);
         const scriptFull = safeProjectPath(projectsRoot, path.join(args.project, args.scriptPath));
         if (!existsSync(scriptFull)) return { ok: false, error: "Blender script not found" };
-        const safeEnv = { PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin", HOME: projDir, TMPDIR: projDir };
+        const safeEnv = {
+          PATH: process.env.PATH || "/usr/local/bin:/usr/bin:/bin",
+          HOME: projDir,
+          TMPDIR: projDir,
+          LIBGL_ALWAYS_SOFTWARE: "1",
+          MESA_GL_VERSION_OVERRIDE: "4.5",
+          GALLIUM_DRIVER: "llvmpipe",
+        };
+        let cmdBin = blender;
+        let cmdArgs = ["--background", "--python-exit-code", "1", "--python", scriptFull];
         try {
-          const out = execFileSync(blender, ["--background", "--python", scriptFull], {
+          const xvfb = execFileSync("which", ["xvfb-run"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+          if (xvfb) {
+            cmdBin = xvfb;
+            cmdArgs = ["-a", "-s", "-screen 0 1280x720x24", blender, "--background", "--python-exit-code", "1", "--python", scriptFull];
+          }
+        } catch {}
+        try {
+          const out = execFileSync(cmdBin, cmdArgs, {
             cwd: projDir,
             env: safeEnv,
             timeout: 90000,
@@ -924,7 +956,14 @@ export function createAgentToolRunner({
           });
           return { ok: true, available: true, stdout: out.slice(-4000) };
         } catch (err) {
-          return { ok: false, available: true, error: String(err.message || err).slice(0, 800) };
+          return {
+            ok: false,
+            available: true,
+            error: String(err.message || err).slice(0, 800),
+            stdout: String(err.stdout || "").slice(-2000),
+            stderr: String(err.stderr || "").slice(-2000),
+            hint: "Use scene.render.engine = 'CYCLES' with scene.cycles.device = 'CPU' for fast reliable headless renders.",
+          };
         }
       }
 
@@ -1147,6 +1186,10 @@ export function createAgentToolRunner({
         piece.sha256 = anchor.sha256;
         piece.onChainAnchor = anchor;
 
+        // Attach direct viewable URLs so the Core page can render and link every published creation
+        piece.viewUrl = `/api/mind/studio/pieces/${encodeURIComponent(id)}`;
+        piece.artifactUrl = piece.viewUrl;
+
         // Persist piece & set featured
         studioStore.savePiece(piece);
         studioStore.setFeatured(id);
@@ -1199,7 +1242,8 @@ export function createAgentToolRunner({
       }
 
       if (name === "generate_video") {
-        if (!apiKey) return { ok: false, error: "XAI_API_KEY not configured" };
+        const vidKey = apiKey || process.env.XAI_API_KEY;
+        if (!vidKey) return { ok: false, error: "XAI_API_KEY not configured" };
         const videoModel = process.env.MIND_VIDEO_MODEL || "grok-imagine-video-1.5";
         const est = estimateVideoCost(videoModel, 1);
         const check = budget.canSpend({ estimatedUsd: est, channel: "motion" });
@@ -1212,7 +1256,7 @@ export function createAgentToolRunner({
 
         const res = await fetch("https://api.x.ai/v1/videos/generations", {
           method: "POST",
-          headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
+          headers: { "content-type": "application/json", authorization: `Bearer ${vidKey}` },
           body: JSON.stringify({
             model: videoModel,
             prompt: String(args.prompt || ""),
@@ -1721,7 +1765,14 @@ export function createAgentToolRunner({
         return res;
       }
 
-                  if (name === "send_owner_note") {
+                  if (name === "check_coin_runway") {
+        const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
+        const bal = Number(st?.usdcBalance ?? 0);
+        const runway = await getCoinRunway({ usdcBalance: bal, forceRefresh: Boolean(args.forceRefresh), fetchImpl });
+        return { ok: true, ...runway };
+      }
+
+      if (name === "send_owner_note") {
         const inbox = openOwnerNotes(dataDir);
         const res = inbox.add({
           title: args.title,

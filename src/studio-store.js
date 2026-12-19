@@ -209,7 +209,10 @@ export function openStudioStore(dataDir) {
       const item = {
         id: entry.id || "act-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5),
         at: entry.at || new Date().toISOString(),
-        action: String(entry.action || "").replace(/[\u2013\u2014]/g, ",").trim().slice(0, 140),
+        sessionId: entry.sessionId ? String(entry.sessionId) : null,
+        turn: entry.turn != null ? Number(entry.turn) : null,
+        maxTurns: entry.maxTurns != null ? Number(entry.maxTurns) : null,
+        action: String(entry.action || "").replace(/[\u2013\u2014]/g, ",").trim().slice(0, 160),
         tool: String(entry.tool || "agent").trim(),
         plugin: String(entry.plugin || "xAI Grok Brain").trim(),
         status: entry.status === "error" ? "error" : "done",
@@ -219,10 +222,24 @@ export function openStudioStore(dataDir) {
         provider: entry.provider ? String(entry.provider) : null,
         txSignature: entry.txSignature ? String(entry.txSignature) : null,
         verdict: entry.verdict ? String(entry.verdict) : null,
+        argsPreview: entry.argsPreview ? String(entry.argsPreview).replace(/[\u2013\u2014]/g, ",").slice(0, 600) : null,
+        resultPreview: entry.resultPreview ? String(entry.resultPreview).replace(/[\u2013\u2014]/g, ",").slice(0, 800) : null,
       };
       list.unshift(item);
-      writeJ("activity.json", list.slice(0, 80));
+      writeJ("activity.json", list.slice(0, 150));
       return item;
+    },
+    sessions() {
+      return readJ("sessions.json", []);
+    },
+    saveSession(rec) {
+      const list = this.sessions();
+      const idx = list.findIndex((x) => x.id === rec.id);
+      const merged = idx >= 0 ? { ...list[idx], ...rec, updatedAt: new Date().toISOString() } : { ...rec, updatedAt: new Date().toISOString() };
+      if (idx >= 0) list[idx] = merged;
+      else list.unshift(merged);
+      writeJ("sessions.json", list.slice(0, 50));
+      return merged;
     },
     decisions() {
       const f = p("decisions.jsonl");
@@ -299,6 +316,7 @@ export function openStudioStore(dataDir) {
         pieces: enriched,
         projects: this.projects(),
         activity: this.activity(),
+        sessions: this.sessions(),
         activeSession: this.activeSession(),
         buildLog: this.decisions().slice(-30).reverse(),
         tools,
