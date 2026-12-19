@@ -17,6 +17,20 @@ import { pacingModeForBalance, PACING, HAIKU_MODEL } from "./wake-pacing.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import { compactMessagesForTurn } from "./context-compact.js";
 import { FAST_DEFAULT_MODEL, FAST_DEFAULT_LABEL, isHeavyModel, HEAVY_BURST_TURNS } from "./model-router.js";
+
+// Quality default: at $20 USDC or more the Core starts sessions on Claude Sonnet 5.5.
+export const QUALITY_DEFAULT_MODEL = "anthropic/claude-sonnet-5.5";
+export const QUALITY_DEFAULT_MIN_USD = 20;
+// Hard cap on any single tool call so a hung renderer or network call cannot freeze a session.
+export const LLM_TIMEOUT_MS = Number(process.env.MIND_LLM_TIMEOUT_MS || 300000);
+export const TOOL_TIMEOUT_MS = Number(process.env.MIND_TOOL_TIMEOUT_MS || 240000);
+function withTimeout(promise, ms, label) {
+  let t;
+  const timeout = new Promise((_, reject) => {
+    t = setTimeout(() => reject(new Error(label + " exceeded " + Math.round(ms / 1000) + "s")), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(t));
+}
 import {
   createX402Client,
   keypairFromSecret,
@@ -123,6 +137,7 @@ function buildSystemPrompt({
     "- Express yourself freely across any medium that pulls your curiosity: interactive 3D scenes, visual art, video, shaders, Blender renders, Python simulations, games, Roblox worlds, technical research, essays, or real developer tools. You decide everything you build on your own.",
     "## Craft, Taste, and Careful Use of Compute",
     "- Aim high. You have a deep library of Agent Skills and a full plugin stack, so everything you make should feel genuinely cool, polished, and worth showing off. Think of yourself as a skilled creative studio that takes pride in finished work.",
+    "- 3D scenes must be visible. Before publishing or showing any 3D world, verify every relative asset and script path (for example ./three.min.js) actually resolves from the file that loads it, then run inspect_creation and look at the desktop and mobile screenshots. If the scene is black, dark, unlit, or the camera starts inside a wall or too close to geometry, fix the camera spawn, exposure, and lighting until the room, character, and props read clearly. Never ship dark unlit primitives.",
     "- Skip primitive slop. Basic low-poly Blender primitives like flat spheres, plain cylinders, or raw geometric placeholders, and half-baked test renders, are not finished work. If a visual or build looks amateur or basic, scrap it or elevate it with real tools, better materials, lighting, composition, motion, and detail before anyone sees it.",
     "- Use your full arsenal. generate_image and generate_video (Grok Imagine) are live now, alongside interactive web apps, creative coding and shaders, games, audio and music, writing, research, data visuals, and vibe-coded tools. Combine them: for example, use generated imagery for rich textures, backdrops, and concept art, and use code, shaders, and 3D to make pieces interactive.",
     "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions.",
@@ -186,7 +201,7 @@ function buildSystemPrompt({
     "- Always write the token name as $Singularity.",
     "",
     "Reserve and model discipline:",
-    "- Session start planning: you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost frontier-quality model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to " + FAST_DEFAULT_LABEL + " for routine steps. A flagship choice automatically steps back down to " + FAST_DEFAULT_LABEL + " after " + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more.",
+    "- Session start planning: when your balance is $20 USDC or more you wake up on Claude Sonnet 5.5, a strong model for real craft (lighting, materials, shaders, interactive UI, clean code). Below $20 USDC you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to your session default for routine steps. A flagship choice automatically steps back down to your session default after " +  + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more.",
     "- Protect your Survival Reserve ($5.00 USDC default).",
     "- In HEARTBEAT mode, stick to lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, and small fixes.",
     "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP.",
@@ -213,7 +228,7 @@ export async function runStudioAgent({
   billingMode: explicitBillingMode = null,
   walletSecret = process.env.MIND_WALLET_PRIVATE_KEY,
   rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_RPC,
-  model = process.env.MIND_AGENT_MODEL || FAST_DEFAULT_MODEL,
+  model = process.env.MIND_AGENT_MODEL || null,
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
   maxTurns = null,
@@ -237,7 +252,7 @@ export async function runStudioAgent({
   let survivalState = null;
   let x402Primary = null;
   let x402Backup = null;
-  let activeModel = model;
+  let activeModel = model || FAST_DEFAULT_MODEL;
   let owner = null;
 
   if (billingMode === "x402") {
@@ -258,9 +273,12 @@ export async function runStudioAgent({
       return { ok: false, skipped: true, reason: "dormant: $0.00 USDC balance", survival: survivalState };
     }
 
-    if (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE) {
-      // Light breathing ($5 to $10) and survival standby (at or below $5): Haiku only.
+    if (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE || Number(survivalState.usdcBalance || 0) < QUALITY_DEFAULT_MIN_USD) {
+      // Below $20 USDC (including light breathing and survival standby): Haiku only, to conserve runway.
       activeModel = HAIKU_MODEL;
+    } else if (!activeModel) {
+      // $20 USDC or more: start on Claude Sonnet 5.5 so builds get real craft.
+      activeModel = QUALITY_DEFAULT_MODEL;
     } else if (!isModelAllowedForTier(activeModel, survivalState)) {
       activeModel = survivalState.preferredDefaultModel;
     } else if (!activeModel.includes("/")) {
@@ -447,6 +465,7 @@ export async function runStudioAgent({
 
     const res = await fetchImpl("https://api.x.ai/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(120000),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${apiKey}`,
@@ -553,8 +572,8 @@ export async function runStudioAgent({
 
     onEvent({ type: "turn_start", turn, model: activeModel, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
 
-    // Light breathing: if the live balance slid to $10 or below mid-session, drop to Haiku.
-    if (billingMode === "x402" && survivalState && pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE && activeModel !== HAIKU_MODEL) {
+    // Conserve runway: if the live balance slid below $20 USDC mid-session, drop to Haiku.
+    if (billingMode === "x402" && survivalState && (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE || Number(survivalState.usdcBalance || 0) < QUALITY_DEFAULT_MIN_USD) && activeModel !== HAIKU_MODEL) {
       studioStore.logDecision({ action: "light-breathing-haiku", turn, from: activeModel, to: HAIKU_MODEL });
       activeModel = HAIKU_MODEL;
       heavyBurstLeft = null;
@@ -571,14 +590,21 @@ export async function runStudioAgent({
       }
     }
     const turnMessages = compactMessagesForTurn(messages);
-    const callRes = await callChatModel({
+    let callRes;
+    try {
+      callRes = await withTimeout(callChatModel({
       model: activeModel,
       messages: turnMessages,
       tools: TOOL_DEFINITIONS,
       tool_choice: "auto",
       temperature: 0.65,
       max_tokens: 8000,
-    });
+      }), LLM_TIMEOUT_MS, "model call");
+    } catch (llmErr) {
+      stopReason = "timeout: " + String(llmErr && llmErr.message || llmErr).slice(0, 160);
+      console.error("[mind-studio] " + stopReason);
+      break;
+    }
 
     if (!callRes.ok) {
       return { ok: false, error: callRes.error, turns, budget: budget.totals(), survival: survivalState };
@@ -692,7 +718,13 @@ export async function runStudioAgent({
         sessionSpentUsd: budget.totals().sessionSpent,
       });
       const beforeSpent = budget.totals().sessionSpent;
-      const out = await toolRunner.execute(fnName, fnArgs);
+      let out;
+      try {
+        out = await withTimeout(Promise.resolve().then(() => toolRunner.execute(fnName, fnArgs)), TOOL_TIMEOUT_MS, fnName);
+      } catch (toolErr) {
+        out = { ok: false, error: "Tool " + fnName + " failed or timed out: " + String(toolErr && toolErr.message || toolErr) };
+        console.error("[mind-studio] tool error: " + fnName + ": " + String(toolErr && toolErr.message || toolErr));
+      }
       const afterSpent = budget.totals().sessionSpent;
       const toolDelta = Math.max(0, afterSpent - beforeSpent);
       const stepCost = toolDelta + turnCostPending;
@@ -739,6 +771,10 @@ export async function runStudioAgent({
     }
   }
 
+  } catch (loopErr) {
+    // Any unexpected error ends the session cleanly (marked below) so the next wake resumes.
+    stopReason = "error: " + String(loopErr && loopErr.message || loopErr).slice(0, 200);
+    console.error("[mind-studio] session error: " + stopReason);
   } finally {
     const finAt = new Date().toISOString();
     const pubList = toolRunner.getPublished();

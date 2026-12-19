@@ -128,7 +128,7 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 150));
       try {
-        const res = await fetch(`http://127.0.0.1:${port}/json/list`);
+        const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(3000) });
         const targets = await res.json();
         const page = targets.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
         if (page) { wsUrl = page.webSocketDebuggerUrl; break; }
@@ -140,8 +140,9 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
 
     ws = new WebSocket(wsUrl);
     await new Promise((resolve, reject) => {
-      ws.addEventListener("open", resolve, { once: true });
-      ws.addEventListener("error", reject, { once: true });
+      const t = setTimeout(() => reject(new Error("CDP websocket open timeout")), 10000);
+      ws.addEventListener("open", () => { clearTimeout(t); resolve(); }, { once: true });
+      ws.addEventListener("error", (e) => { clearTimeout(t); reject(e); }, { once: true });
     });
 
     let seq = 0;
@@ -174,7 +175,14 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
     const send = (method, params = {}) =>
       new Promise((resolve, reject) => {
         const id = ++seq;
-        pending.set(id, { resolve, reject });
+        const t = setTimeout(() => {
+          pending.delete(id);
+          reject(new Error("CDP " + method + " timed out"));
+        }, 30000);
+        pending.set(id, {
+          resolve: (v) => { clearTimeout(t); resolve(v); },
+          reject: (e) => { clearTimeout(t); reject(e); },
+        });
         ws.send(JSON.stringify({ id, method, params }));
       });
 
@@ -215,6 +223,8 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
       dimensions: { width, height },
       bytes: pngBuf.length,
     };
+  } catch (err) {
+    return { ok: false, skipped: false, errors: ["Headless render failed: " + String(err && err.message || err)], blank: true, screenshotPath: null };
   } finally {
     try { ws?.close(); } catch {}
     try { proc.kill("SIGKILL"); } catch {}
@@ -771,6 +781,7 @@ export function createAgentToolRunner({
     const b64 = readFileSync(pngPath).toString("base64");
     const res = await fetch("https://api.x.ai/v1/chat/completions", {
       method: "POST",
+      signal: AbortSignal.timeout(120000),
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${visKey}`,

@@ -306,7 +306,7 @@ export function createX402Client(opts = {}) {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json", ...sessionAuthHeaders(), ...extraHeaders },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(opts.timeoutMs || 180000),
+      signal: AbortSignal.timeout(opts.timeoutMs || 120000),
     });
   }
 

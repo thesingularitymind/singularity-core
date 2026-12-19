@@ -192,8 +192,38 @@ function runSession(reason) {
   // No session time limit by default (0 = unlimited). Set MIND_SESSION_TIMEOUT_MIN > 0 only if a limit is wanted.
   const timeoutMin = Number(process.env.MIND_SESSION_TIMEOUT_MIN || 0);
   const killer = timeoutMin > 0 ? setTimeout(() => { log("session timeout, stopping child"); child.kill("SIGTERM"); }, timeoutMin * 60000) : null;
+  // Stall watchdog: the child updates active-session.json on every turn and tool start.
+  // If nothing changes for MIND_STALL_MINUTES (default 10), the session is hung: kill it,
+  // mark the session ended (timeout), and let the next breather resume.
+  const stallMs = Math.max(3, Number(process.env.MIND_STALL_MINUTES || 10)) * 60000;
+  let killedByStall = false;
+  const watchdog = setInterval(() => {
+    try {
+      const a = openStudioStore(DATA_DIR).activeSession();
+      const last = a && a.updatedAt ? Date.parse(a.updatedAt) : NaN;
+      const ref = Number.isFinite(last) ? Math.max(last, Date.parse(schedule.lastRunAt)) : Date.parse(schedule.lastRunAt);
+      if (Date.now() - ref > stallMs) {
+        killedByStall = true;
+        log("stall watchdog: no session progress for " + Math.round((Date.now() - ref) / 60000) + " min, stopping child");
+        child.kill("SIGTERM");
+        setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 10000).unref();
+      }
+    } catch {}
+  }, 30000);
+  watchdog.unref();
   child.on("close", (code) => {
     if (killer) clearTimeout(killer);
+    clearInterval(watchdog);
+    if (killedByStall) {
+      try {
+        const st = openStudioStore(DATA_DIR);
+        const a = st.activeSession();
+        if (a && a.running) {
+          st.saveActiveSession({ running: false, finishedAt: new Date().toISOString(), currentStep: "Idle (timeout: stall watchdog stopped a hung session)", activeTool: null });
+          if (a.sessionId) st.saveSession({ id: a.sessionId, running: false, finishedAt: new Date().toISOString(), stopReason: "timeout" });
+        }
+      } catch {}
+    }
     schedule.running = false;
     afterSession();
     let parsed = null;
@@ -218,6 +248,15 @@ function runSession(reason) {
 
 function startScheduler() {
   const studio = openStudioStore(DATA_DIR);
+  let staleInterrupted = false;
+  try {
+    const a = studio.activeSession();
+    if (a && a.running) {
+      staleInterrupted = true;
+      studio.saveActiveSession({ running: false, finishedAt: new Date().toISOString(), currentStep: "Idle (interrupted by restart)", activeTool: null });
+      log("cleared stale running session left by a previous process");
+    }
+  } catch {}
   const startupEnabled = process.env.MIND_STARTUP_RUN !== "0";
   const startupHasX402 = Boolean(process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1");
   if (isAutonomousPaused()) { log("autonomous sessions paused (MIND_AUTONOMOUS_PAUSED=true)"); }
@@ -227,6 +266,11 @@ function startScheduler() {
   if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
   // Self-paced dynamic scheduler: the next wake is recomputed after every session from the
   // live USDC balance, coin volume, and any set_next_wake request from the Core.
+  if (staleInterrupted && !isAutonomousPaused()) {
+    // The previous process died or was redeployed mid-session: resume shortly instead of waiting a full breather.
+    scheduleNextWake({ delayMs: 20000 });
+    log("previous session was interrupted, resuming in 20s");
+  } else
   planNextWake().then((plan) => {
     scheduleNextWake(plan);
     log("self-paced scheduler enabled, first wake in " + plan.nextWakeMinutes + " min (" + plan.pacingMode + ")");
