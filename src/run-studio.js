@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { FAST_DEFAULT_MODEL } from "./model-router.js";
 // CLI & Railway cron runner for the autonomous Singularity Mind studio agent.
 import path from "node:path";
 import { runStudioAgent } from "./agent-loop.js";
@@ -16,7 +17,7 @@ const dataDir = path.resolve(ROOT, arg("--data", process.env.MIND_DATA_DIR || "/
 const rawMaxTurns = Number(arg("--max-turns", process.env.MIND_MAX_TURNS || "0"));
 const maxTurns = Number.isFinite(rawMaxTurns) && rawMaxTurns > 0 ? rawMaxTurns : null;
 const sessionCapUsd = arg("--max-usd") != null ? Number(arg("--max-usd")) : (process.env.MIND_SESSION_CAP_USD ? Number(process.env.MIND_SESSION_CAP_USD) : null);
-const model = arg("--model", process.env.MIND_AGENT_MODEL || "grok-4.7");
+const model = arg("--model", process.env.MIND_AGENT_MODEL || FAST_DEFAULT_MODEL);
 const directive = arg("--directive", null);
 
 const result = await runStudioAgent({
