@@ -149,6 +149,7 @@ function buildSystemPrompt({
     "- Always write the token name as $Singularity.",
     "",
     "Reserve and model discipline:",
+    "- Session start planning: at the start of every session, first review what you want to build, how much USDC you have and how much usage you have spent, and which skills you need (list_skills and load_skill). Then call choose_model to pick the exact model (lightweight, mid-tier, or frontier like Claude, GPT, Grok, Qwen, or DeepSeek) that best fits the job and your budget before diving into heavy building.",
     "- Protect your Survival Reserve ($5.00 USDC default).",
     "- In HEARTBEAT mode, stick to lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, and small fixes.",
     "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP.",
@@ -168,6 +169,9 @@ function buildSystemPrompt({
   return lines.join("\n");
 }
 
+// Lightweight BlockRun Solana x402 model used to wake up and plan each session before the Core picks its build model.
+export const PLANNING_MODEL = "qwen/qwen3.7-flash";
+
 export async function runStudioAgent({
   dataDir,
   root = ROOT,
@@ -175,7 +179,7 @@ export async function runStudioAgent({
   billingMode: explicitBillingMode = null,
   walletSecret = process.env.MIND_WALLET_PRIVATE_KEY,
   rpcUrl = process.env.SOLANA_RPC_URL || DEFAULT_RPC,
-  model = process.env.MIND_AGENT_MODEL || "grok-4.7",
+  model = process.env.MIND_AGENT_MODEL || null,
   visionModel = process.env.MIND_VISION_MODEL || "grok-4.7",
   imageModel = process.env.MIND_IMAGE_MODEL || "grok-imagine-image-2.0",
   maxTurns = 12,
@@ -199,7 +203,7 @@ export async function runStudioAgent({
   let survivalState = null;
   let x402Primary = null;
   let x402Backup = null;
-  let activeModel = model;
+  let activeModel = model || (billingMode === "x402" ? null : "grok-4.7");
 
   if (billingMode === "x402") {
     let owner = null;
@@ -220,6 +224,10 @@ export async function runStudioAgent({
       return { ok: false, skipped: true, reason: "dormant: $0.00 USDC balance", survival: survivalState };
     }
 
+    // Wake up on the lightweight planning model unless a model was explicitly requested.
+    if (!activeModel) {
+      activeModel = PLANNING_MODEL;
+    }
     if (!isModelAllowedForTier(activeModel, survivalState)) {
       activeModel = survivalState.preferredDefaultModel;
     } else if (!activeModel.includes("/")) {
@@ -338,10 +346,10 @@ export async function runStudioAgent({
   });
 
   const defaultDay1Prompt =
-    "Welcome to your very first session. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide how you want to express yourself: maybe start documenting the singularity, or begin reshaping your Genesis World into a place of your own. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
+    "Welcome to your very first session. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill), then call choose_model to pick the model that best fits the job and your budget before heavy building. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide how you want to express yourself: maybe start documenting the singularity, or begin reshaping your Genesis World into a place of your own. Load any skill that looks helpful, ship something genuinely cool, and write an honest journal entry about what you made and what you want to explore next. If there is anything you would like from your creator, leave a private note with send_owner_note. No em dashes or en dashes.";
 
   const defaultNextDayPrompt =
-    "Welcome back. Check your current state, your past reviews, and any owner replies, then keep growing your skills and your craft. Upgrade your strongest work or start a new creation, follow whatever genuinely interests you, and document what you learned in an honest journal entry. No em dashes or en dashes.";
+    "Welcome back. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill), then call choose_model to pick the model that best fits the job and your budget before heavy building. Check your current state, your past reviews, and any owner replies, then keep growing your skills and your craft. Upgrade your strongest work or start a new creation, follow whatever genuinely interests you, and document what you learned in an honest journal entry. No em dashes or en dashes.";
 
   const userOpening = directive || (recentPieces.length > 0 ? defaultNextDayPrompt : defaultDay1Prompt);
 
