@@ -3,6 +3,7 @@
 // Serves the unified Mind page, the live studio API, generated artifacts, and /health,
 // and runs the autonomous studio agent on a schedule within the daily and monthly budget caps.
 import http from "node:http";
+import zlib from "node:zlib";
 import { spawn } from "node:child_process";
 import { ensureInitReaper, cleanupStrayProcesses, processSnapshot, killGroup } from "./proc-guard.js";
 
@@ -438,11 +439,89 @@ mkdirSync(DATA_DIR, { recursive: true });
 const studio = openStudioStore(DATA_DIR);
 const store = openStore(DATA_DIR);
 
+// ---------- slim studio feed ----------
+// The studio list used to inline every piece's full HTML / base64 image and repeat the whole
+// list again as creations (23 MB per page load). The list now carries metadata only; the
+// full content of any piece is served on demand by /api/mind/studio/pieces/:id, and journal
+// bodies by /api/mind/studio/journal/:id.
+const capText = (t, n) => {
+  t = String(t || "");
+  if (t.length <= n) return t;
+  return t.slice(0, n).replace(/\s+\S*$/, "") + "...";
+};
+const slimAnchor = (a) => (a && typeof a === "object" ? dropEmpty({ seq: a.seq, status: a.status, txSignature: a.txSignature }) : a);
+const dropEmpty = (o) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== null && v !== undefined));
+const THREE_RE = /THREE\.|WebGLRenderer|three\.min\.js|three\.module/i;
+function slimPiece(piece) {
+  const { html, imageDataUri, mediaDataUri, modelDataUri, downloadDataUri, body, csp, sandbox, ...rest } = piece || {};
+  const out = { ...rest };
+  if (typeof out.summary === "string") out.summary = capText(out.summary, 400);
+  if (typeof out.note === "string") out.note = capText(out.note, 400);
+  if (out.onChainAnchor) out.onChainAnchor = slimAnchor(out.onChainAnchor);
+  if (html) {
+    out.hasHtml = true;
+    out.usesThree = THREE_RE.test(String(html));
+  }
+  if (imageDataUri || mediaDataUri) out.hasImage = true;
+  if (body) out.hasBody = true;
+  out.viewUrl = out.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(out.id));
+  out.artifactUrl = out.artifactUrl || out.viewUrl;
+  return dropEmpty(out);
+}
+function slimStudioFeed(payload) {
+  const out = { ...payload };
+  delete out.creations; // exact duplicate of pieces
+  out.pieces = (payload.pieces || []).map(slimPiece);
+  out.pieceCount = out.pieces.length;
+  if (out.featured && typeof out.featured === "object") out.featured = slimPiece(out.featured);
+  if (Array.isArray(out.journal)) {
+    out.journal = out.journal.map((j) => {
+      const { body, author, ...rest } = j || {};
+      return dropEmpty({
+        ...rest,
+        anchor: j && j.anchor ? slimAnchor(j.anchor) : undefined,
+        excerpt: capText(String(body || "").replace(/[#*\x60]/g, ""), 220),
+      });
+    });
+  }
+  if (Array.isArray(out.activity)) out.activity = out.activity.map(({ resultPreview, argsPreview, provider, id, plugin, ...a }) => dropEmpty({
+    ...a,
+    // The 3D World panel used to scan argsPreview for world project names; keep that signal as a flag.
+    worldRelated: /home-world|atrium|drift-home/i.test(String(argsPreview || "") + String(a.action || "")) ? true : undefined,
+  }));
+  // Proof lists only show the newest 60 rows, and anchorCount carries the real total.
+  if (Array.isArray(out.anchors)) out.anchors = out.anchors.slice().sort((a, b) => (b.seq || 0) - (a.seq || 0)).slice(0, 60)
+    .map((a) => dropEmpty({ seq: a.seq, kind: a.kind, id: a.id, title: a.title, status: a.status, txSignature: a.txSignature }));
+  if (Array.isArray(out.skills)) out.skills = out.skills.map(({ preview, description, tags, repo, ...k }) => k);
+  if (Array.isArray(out.upgrades)) out.upgrades = out.upgrades.map((u) => dropEmpty({ id: u.id, kind: u.kind, title: u.title, createdAt: u.createdAt, anchor: u.anchor ? dropEmpty({ seq: u.anchor.seq, txSignature: u.anchor.txSignature }) : u.anchor }));
+  // projects/file and projects/view serve identical bytes, so url is dropped, and viewUrl is rebuilt from path by the page.
+  if (Array.isArray(out.wipFiles)) out.wipFiles = out.wipFiles.map(({ url, name, viewUrl, ...f }) => f);
+  // Payment rows only show the newest 60.
+  if (Array.isArray(out.x402Payments)) out.x402Payments = out.x402Payments.slice(0, 60).map((p) => dropEmpty({ at: p.at, event: p.event, model: p.model, usdc: p.usdc, txSignature: p.txSignature }));
+  if (Array.isArray(out.sessions)) out.sessions = out.sessions.map(({ summary, ...x }) => x);
+  out.slim = true;
+  return out;
+}
+function acceptsGzip(req) {
+  return /\bgzip\b/i.test(String(req.headers["accept-encoding"] || ""));
+}
+
 const server = http.createServer(async (req, res) => {
   const cors = corsHeaders(req);
   const sendJson = (obj, code = 200, extra = {}) => {
     const body = JSON.stringify(obj);
     res.writeHead(code, { ...BASE_HEADERS, ...cors, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", ...extra });
+    res.end(req.method === "HEAD" ? undefined : body);
+  };
+  const sendStudioJson = (obj, code = 200) => {
+    const body = Buffer.from(JSON.stringify(obj), "utf8");
+    const headers = { ...BASE_HEADERS, ...cors, "content-type": "application/json; charset=utf-8", "cache-control": "no-store", vary: "Accept-Encoding" };
+    if (acceptsGzip(req) && body.length > 512) {
+      const gz = zlib.gzipSync(body, { level: 9 });
+      res.writeHead(code, { ...headers, "content-encoding": "gzip", "content-length": gz.length });
+      return res.end(req.method === "HEAD" ? undefined : gz);
+    }
+    res.writeHead(code, { ...headers, "content-length": body.length });
     res.end(req.method === "HEAD" ? undefined : body);
   };
   const notFound = () => { res.writeHead(404, { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8" }); res.end("Not found"); };
@@ -500,7 +579,7 @@ const server = http.createServer(async (req, res) => {
         viewUrl: piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
         artifactUrl: piece.artifactUrl || piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
       }));
-      return sendJson({
+      const fullPayload = {
         ...snap,
         pieces: normalizedPieces,
         creations: normalizedPieces,
@@ -531,7 +610,19 @@ const server = http.createServer(async (req, res) => {
             : (cachedUsdc > 0.01 ? "AWAKE" : "WAITING FOR FUNDING"),
         billingMode: process.env.MIND_BILLING_MODE || (process.env.MIND_WALLET_PRIVATE_KEY && process.env.X402_ALLOW_PAYMENTS === "1" ? "x402" : "xai"),
         scheduler: schedulerView(paused),
-      });
+      };
+      // ?full=1 keeps the old inline payload for debugging; default is the slim list.
+      const studioPayload = u.searchParams.get("full") === "1" ? fullPayload : slimStudioFeed(fullPayload);
+      return sendStudioJson(studioPayload);
+    }
+
+    const journalMatch = p.match(/^\/api\/mind\/studio\/journal\/([A-Za-z0-9_.-]+)$/);
+    if (journalMatch && (m === "GET" || m === "HEAD")) {
+      const entry = studio.journal().find((j) => String(j.id) === journalMatch[1]);
+      if (!entry) return notFound();
+      const txt = Buffer.from(String(entry.body || ""), "utf8");
+      res.writeHead(200, { ...BASE_HEADERS, ...cors, "content-type": "text/plain; charset=utf-8", "content-length": txt.length, "cache-control": "public, max-age=60" });
+      return res.end(m === "HEAD" ? undefined : txt);
     }
 
     if (p === "/api/mind/owner-notes" && (m === "GET" || m === "HEAD")) {
