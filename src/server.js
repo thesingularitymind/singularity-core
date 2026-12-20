@@ -4,6 +4,11 @@
 // and runs the autonomous studio agent on a schedule within the daily and monthly budget caps.
 import http from "node:http";
 import { spawn } from "node:child_process";
+import { ensureInitReaper, cleanupStrayProcesses, processSnapshot, killGroup } from "./proc-guard.js";
+
+// If Node is PID 1 (Railway start command "node src/server.js"), hand PID 1 to tini so orphaned
+// Chrome/Xvfb helper processes get reaped instead of piling up as zombies until fork fails.
+ensureInitReaper();
 import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openStudioStore } from "./studio-store.js";
@@ -180,18 +185,23 @@ function runSession(reason) {
   schedule.running = true;
   schedule.lastRunAt = new Date().toISOString();
   schedule.runs++;
+  // Pre-session cleanup: no session is running, so any headless Chrome/Blender/Xvfb still alive is
+  // an orphan from an earlier session. Clear them and log the process table health.
+  try { cleanupStrayProcesses({ log }); log("process snapshot", JSON.stringify(processSnapshot())); } catch {}
   log("starting autonomous session (" + reason + ")");
   const child = spawn(process.execPath, [path.join(ROOT, "src", "run-studio.js"), "--data", DATA_DIR], {
     cwd: ROOT,
     env: { ...process.env, MIND_DATA_DIR: DATA_DIR },
     stdio: ["ignore", "pipe", "pipe"],
+    detached: process.platform === "linux",
   });
+  const killChildTree = (sig) => { try { killGroup(child.pid, sig); } catch {} };
   let out = "";
   child.stdout.on("data", (d) => { out += d; if (out.length > 20000) out = out.slice(-20000); });
   child.stderr.on("data", (d) => process.stderr.write(d));
   // No session time limit by default (0 = unlimited). Set MIND_SESSION_TIMEOUT_MIN > 0 only if a limit is wanted.
   const timeoutMin = Number(process.env.MIND_SESSION_TIMEOUT_MIN || 0);
-  const killer = timeoutMin > 0 ? setTimeout(() => { log("session timeout, stopping child"); child.kill("SIGTERM"); }, timeoutMin * 60000) : null;
+  const killer = timeoutMin > 0 ? setTimeout(() => { log("session timeout, stopping child"); killChildTree("SIGTERM"); }, timeoutMin * 60000) : null;
   // Stall watchdog: the child updates active-session.json on every turn and tool start.
   // If nothing changes for MIND_STALL_MINUTES (default 10), the session is hung: kill it,
   // mark the session ended (timeout), and let the next breather resume.
@@ -205,13 +215,16 @@ function runSession(reason) {
       if (Date.now() - ref > stallMs) {
         killedByStall = true;
         log("stall watchdog: no session progress for " + Math.round((Date.now() - ref) / 60000) + " min, stopping child");
-        child.kill("SIGTERM");
-        setTimeout(() => { try { child.kill("SIGKILL"); } catch {} }, 10000).unref();
+        killChildTree("SIGTERM");
+        setTimeout(() => { killChildTree("SIGKILL"); }, 10000).unref();
       }
     } catch {}
   }, 30000);
   watchdog.unref();
   child.on("close", (code) => {
+    // Session over: kill anything left in the session's process group (orphaned renderers etc).
+    killChildTree("SIGKILL");
+    try { cleanupStrayProcesses({ log }); } catch {}
     if (killer) clearTimeout(killer);
     clearInterval(watchdog);
     if (killedByStall) {
@@ -735,6 +748,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, HOST, () => {
+  try { log("process snapshot at startup", JSON.stringify(processSnapshot())); } catch {}
   log("listening on " + HOST + ":" + PORT + " data=" + DATA_DIR);
   startScheduler();
 });

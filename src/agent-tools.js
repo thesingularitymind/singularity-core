@@ -1,5 +1,6 @@
 // Real creative & research tools exposed to The Singularity Core autonomous agent.
 import { execFileSync, spawn } from "node:child_process";
+import { runCaptured, describeFailure, stopDetachedTree } from "./proc-guard.js";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { checkSafety, checkQuality, checkToolSafety, quarantinePiece, STRICT_SANDBOX, STRICT_CSP } from "./safety-gate.js";
@@ -118,7 +119,7 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
       `--remote-debugging-port=${port}`,
       "about:blank",
     ],
-    { stdio: ["ignore", "pipe", "pipe"] }
+    { stdio: ["ignore", "pipe", "pipe"], detached: process.platform === "linux" }
   );
 
   let ws = null;
@@ -227,7 +228,8 @@ export async function renderHtmlInHeadlessChrome(html, { width = 1280, height = 
     return { ok: false, skipped: false, errors: ["Headless render failed: " + String(err && err.message || err)], blank: true, screenshotPath: null };
   } finally {
     try { ws?.close(); } catch {}
-    try { proc.kill("SIGKILL"); } catch {}
+    // Kill the whole Chrome process group (renderers, GPU, crashpad) so nothing is orphaned.
+    try { await stopDetachedTree(proc); } catch { try { proc.kill("SIGKILL"); } catch {} }
   }
 }
 
@@ -874,23 +876,21 @@ export function createAgentToolRunner({
           LANG: "C.UTF-8",
           PYTHONUNBUFFERED: "1",
         };
-        try {
-          const out = execFileSync("bash", ["-lc", cmd], {
-            cwd: projDir,
-            env: safeEnv,
-            timeout,
-            encoding: "utf8",
-            maxBuffer: 4 * 1024 * 1024,
-          });
-          return { ok: true, stdout: out.slice(0, 6000) };
-        } catch (err) {
-          return {
-            ok: false,
-            error: String(err.message || err).slice(0, 600),
-            stdout: String(err.stdout || "").slice(0, 2000),
-            stderr: String(err.stderr || "").slice(0, 2000),
-          };
-        }
+        // Runs in its own process group; the whole group is killed on exit/timeout so no
+        // background jobs or grandchildren survive the command.
+        const res = await runCaptured("bash", ["-lc", cmd], {
+          cwd: projDir,
+          env: safeEnv,
+          timeout,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        if (res.ok) return { ok: true, stdout: res.stdout.slice(0, 6000) };
+        return {
+          ok: false,
+          error: (describeFailure("bash", ["-lc", cmd], res) + "\n" + res.stderr).slice(0, 600),
+          stdout: res.stdout.slice(0, 2000),
+          stderr: res.stderr.slice(0, 2000),
+        };
       }
 
       if (name === "generate_image") {
@@ -995,25 +995,22 @@ export function createAgentToolRunner({
             cmdArgs = ["-a", "-s", "-screen 0 1280x720x24", blender, "--background", "--python-exit-code", "1", "--python", scriptFull];
           }
         } catch {}
-        try {
-          const out = execFileSync(cmdBin, cmdArgs, {
-            cwd: projDir,
-            env: safeEnv,
-            timeout: 90000,
-            encoding: "utf8",
-            maxBuffer: 4 * 1024 * 1024,
-          });
-          return { ok: true, available: true, stdout: out.slice(-4000) };
-        } catch (err) {
-          return {
-            ok: false,
-            available: true,
-            error: String(err.message || err).slice(0, 800),
-            stdout: String(err.stdout || "").slice(-2000),
-            stderr: String(err.stderr || "").slice(-2000),
-            hint: "Use scene.render.engine = 'CYCLES' with scene.cycles.device = 'CPU' for fast reliable headless renders.",
-          };
-        }
+        // Own process group so xvfb-run, Xvfb and Blender are all killed together on exit/timeout.
+        const res = await runCaptured(cmdBin, cmdArgs, {
+          cwd: projDir,
+          env: safeEnv,
+          timeout: 90000,
+          maxBuffer: 4 * 1024 * 1024,
+        });
+        if (res.ok) return { ok: true, available: true, stdout: res.stdout.slice(-4000) };
+        return {
+          ok: false,
+          available: true,
+          error: (describeFailure(cmdBin, cmdArgs, res) + "\n" + res.stderr).slice(0, 800),
+          stdout: res.stdout.slice(-2000),
+          stderr: res.stderr.slice(-2000),
+          hint: "Use scene.render.engine = 'CYCLES' with scene.cycles.device = 'CPU' for fast reliable headless renders.",
+        };
       }
 
       if (name === "web_research") {

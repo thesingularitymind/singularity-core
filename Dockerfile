@@ -20,7 +20,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fluidsynth fluid-soundfont-gm \
     chromium \
     fonts-dejavu-core ca-certificates curl unzip \
+    tini \
     && rm -rf /var/lib/apt/lists/*
+# Zombie reaper: make sure tini exists even if the distro package is unavailable
+RUN if [ ! -x /usr/bin/tini ]; then curl -fsSL https://github.com/krallin/tini/releases/download/v0.19.0/tini -o /usr/bin/tini && chmod +x /usr/bin/tini; fi && /usr/bin/tini --version
+
 
 # 2. Rojo v7.8.0 (Headless Linux x86_64 Roblox .rbxl compiler)
 ARG ROJO_VERSION=7.8.0
@@ -72,4 +76,7 @@ RUN mkdir -p /data/studio/projects /data/studio/previews /data/studio/quarantine
 # Default command runs the web + scheduler service (src/server.js). Manual studio session: node src/run-studio.js --data /data. Daily journal:
 #   node src/run.js --data /data --chain rpc --hydrate-site --publish
 EXPOSE 3000
+# tini as PID 1 reaps orphaned Chrome/Xvfb/Blender helper processes (Node as PID 1 leaves them as zombies).
+# The server also hands PID 1 to tini itself if Railway starts it with "node src/server.js".
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "src/server.js"]

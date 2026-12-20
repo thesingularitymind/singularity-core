@@ -3,6 +3,7 @@
 // renders a web creation inside a strict sandbox="allow-scripts" iframe,
 // collects JS runtime/console errors, verifies non-blank visual output, and saves a preview PNG.
 import { spawn } from "node:child_process";
+import { stopDetachedTree } from "../proc-guard.js";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { inflateSync } from "node:zlib";
@@ -52,7 +53,7 @@ export async function reviewWebCreation({ html, screenshotPath, width = 960, hei
     `--remote-debugging-port=${port}`,
     `--window-size=${width},${height}`,
     "about:blank",
-  ], { stdio: "ignore" });
+  ], { stdio: "ignore", detached: process.platform === "linux" });
 
   const errors = [];
   let ws = null;
@@ -136,6 +137,6 @@ export async function reviewWebCreation({ html, screenshotPath, width = 960, hei
     };
   } finally {
     try { ws?.close(); } catch {}
-    try { proc.kill("SIGKILL"); } catch {}
+    try { await stopDetachedTree(proc); } catch { try { proc.kill("SIGKILL"); } catch {} }
   }
 }
