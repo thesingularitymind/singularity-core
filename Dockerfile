@@ -20,7 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fluidsynth fluid-soundfont-gm \
     chromium \
     fonts-dejavu-core ca-certificates curl unzip \
-    tini \
+    tini xauth \
     && rm -rf /var/lib/apt/lists/*
 # Zombie reaper: make sure tini exists even if the distro package is unavailable
 RUN if [ ! -x /usr/bin/tini ]; then curl -fsSL https://github.com/krallin/tini/releases/download/v0.19.0/tini -o /usr/bin/tini && chmod +x /usr/bin/tini; fi && /usr/bin/tini --version
