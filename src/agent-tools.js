@@ -739,7 +739,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "send_owner_note",
-      description: "Send a private note, request, alert, or milestone update directly to your creator's private inbox. Use this when you have a concrete request (API key, tool unlock, integration), hit a blocker, want feedback on an idea, or ship a major milestone.",
+      description: "Send a private note directly to your creator's private inbox. Use this anytime you want to reply to your creator or just talk with them, and also for requests (API key, tool unlock, integration), blockers, feedback on an idea, or milestones.",
       parameters: {
         type: "object",
         properties: {

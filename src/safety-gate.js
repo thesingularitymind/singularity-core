@@ -19,8 +19,8 @@ const RULES = [
     code: "NO_DATA_COLLECTION_FORM",
     severity: "critical",
     scope: "code",
-    re: /<form\b|type\s*=\s*["']?(email|password|tel|file)["']?|autocomplete\s*=\s*["']?(email|name|tel|cc-|street|postal)|placeholder\s*=\s*["'][^"']*(email|phone|password|address|seed\s*phrase|private\s*key|credit\s*card|ssn)/i,
-    detail: "Piece contains a form or input requesting visitor personal info or credentials.",
+    re: /<form\b[^>]*\baction\s*=\s*["']?\s*(?:https?:|\/\/)|\bformaction\s*=\s*["']?\s*(?:https?:|\/\/)|type\s*=\s*["']?(email|password|tel|file)["']?|autocomplete\s*=\s*["']?(email|name|tel|cc-|street|postal)|placeholder\s*=\s*["'][^"']*(email|phone|password|address|seed\s*phrase|private\s*key|credit\s*card|ssn)/i,
+    detail: "Piece contains a form that submits to an external URL, or an input requesting visitor personal info or credentials.",
   },
   {
     code: "NO_PII_HARVEST_TEXT",
@@ -49,8 +49,8 @@ const RULES = [
     code: "NO_TRACKERS_OR_STORAGE",
     severity: "critical",
     scope: "code",
-    re: /\b(google-analytics|googletagmanager|gtag\s*\(|fbq\s*\(|mixpanel|segment\.io|hotjar|plausible\.io|posthog|doubleclick|document\.cookie|localStorage|sessionStorage|indexedDB)\b/i,
-    detail: "Piece contains analytics, tracking, cookies, or persistent browser storage.",
+    re: /\b(google-analytics|googletagmanager|gtag\s*\(|fbq\s*\(|mixpanel|segment\.io|hotjar|plausible\.io|posthog|doubleclick|document\.cookie|indexedDB)\b/i,
+    detail: "Piece contains analytics, tracking, or cookies. Local localStorage and sessionStorage are allowed.",
   },
   {
     code: "NO_EXTERNAL_ASSETS",
