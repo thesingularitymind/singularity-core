@@ -376,6 +376,7 @@ export const TOOL_DEFINITIONS = [
           controlsHint: { type: "string", description: "Short controls guide for interactive worlds/games, e.g. 'Drag to orbit, scroll to zoom, WASD to drift, Space to pulse'." },
           tags: { type: "array", items: { type: "string" }, description: "3-5 short tags." },
           nextStep: { type: "string", description: "What you plan to expand or build next in this multi-day project." },
+          coverImage: { type: "string", description: "Optional relative path to a cover image inside the project (e.g. 'assets/cover.png' or 'assets/poster.jpg') to display as the card cover photo on the studio page for essays, math notes, games, worlds, or videos." },
         },
         required: ["project", "title", "kind", "entryFile", "summary", "note"],
       },
@@ -1131,6 +1132,21 @@ export function createAgentToolRunner({
         const entryFull = safeProjectPath(projectsRoot, path.join(args.project, args.entryFile));
         if (!existsSync(entryFull)) return { ok: false, error: `Entry file not found: ${args.entryFile}` };
 
+        let coverRel = null;
+        if (args.coverImage != null && String(args.coverImage).trim()) {
+          let c = String(args.coverImage).trim().replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
+          if (c.startsWith("projects/")) c = c.slice("projects/".length);
+          if (c.startsWith(String(args.project) + "/")) c = c.slice(String(args.project).length + 1);
+          const segs = c.split("/").filter(Boolean);
+          if (!segs.length || segs.some((x) => x === ".." || x.startsWith("."))) return { ok: false, error: `coverImage must be a relative path inside the project: ${args.coverImage}` };
+          c = segs.join("/");
+          if (!/\.(png|jpe?g|webp|gif|svg)$/i.test(c)) return { ok: false, error: `coverImage must be an image file (.png, .jpg, .jpeg, .webp, .gif, .svg): ${c}` };
+          let coverFull;
+          try { coverFull = safeProjectPath(projectsRoot, path.join(args.project, c)); } catch { return { ok: false, error: `coverImage escapes the project folder: ${args.coverImage}` }; }
+          if (!existsSync(coverFull)) return { ok: false, error: `Cover image not found in project '${args.project}': ${c}. Create it first (generate_image, Blender, or Python), then publish again.` };
+          coverRel = c;
+        }
+
         const id = `${args.kind}-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`;
         const ext = path.extname(entryFull).toLowerCase();
 
@@ -1148,6 +1164,10 @@ export function createAgentToolRunner({
           csp: STRICT_CSP,
           createdAt: new Date().toISOString(),
         };
+        if (coverRel) {
+          piece.coverImage = coverRel;
+          piece.coverUrl = "/api/mind/studio/projects/view/" + [String(args.project), ...coverRel.split("/")].map(encodeURIComponent).join("/");
+        }
 
         const qReport = checkQuality(piece, { context: "creation" });
         if (!qReport.pass) {
@@ -1283,6 +1303,7 @@ export function createAgentToolRunner({
           title: piece.title,
           kind: piece.kind,
           previewUrl: piece.previewUrl || null,
+          coverUrl: piece.coverUrl || null,
           sha256: piece.sha256,
           onChainAnchor: piece.onChainAnchor,
         };
