@@ -32,6 +32,8 @@ export const MODEL_REGISTRY = [
   chat("blockrun", "deepseek/deepseek-v4.1-flash", "DeepSeek V4.1 Flash", "DeepSeek", 0.093, 0.186, ["coding", "vision", "writing", "tools", "fast"]),
   chat("blockrun", "moonshot/kimi-k3.1-pro", "Kimi K3.1 Pro", "Moonshot", 2.0, 10.0, ["coding", "reasoning", "vision", "writing", "tools"]),
   chat("blockrun", "zai/glm-5.3-flash", "GLM 5.3 Flash", "Z.AI", 0.15, 0.5, ["coding", "reasoning", "vision", "tools", "fast"]),
+  chat("blockrun", "google/gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "Google", 0.1, 0.4, ["coding", "reasoning", "vision", "writing", "tools", "fast"]),
+  chat("blockrun", "openai/gpt-4o-mini", "GPT-4o mini", "OpenAI", 0.15, 0.6, ["coding", "reasoning", "vision", "writing", "tools", "fast"]),
   chat("blockrun", "qwen/qwen3.7-flash", "Qwen 3.7 Flash", "Qwen", 0.03, 0.13, ["coding", "reasoning", "tools", "fast"]),
   { provider: "blockrun", id: "xai/grok-imagine-image-2.0", name: "Grok Imagine Image 2.0", vendor: "xAI", kind: "image", pricing: { perImage: 0.04 }, capabilities: ["image"] },
   { provider: "blockrun", id: "xai/grok-imagine-image", name: "Grok Imagine Image", vendor: "xAI", kind: "image", pricing: { perImage: 0.02 }, capabilities: ["image"] },

@@ -12,6 +12,10 @@ export const TIERS = {
 export const HEARTBEAT_MODELS = [
   "qwen/qwen3.7-flash",
   "deepseek/deepseek-v4.1-flash",
+  "google/gemini-2.5-flash-lite",
+  "openai/gpt-6-luna",
+  "openai/gpt-4o-mini",
+  "zai/glm-5.3-flash",
   "anthropic/claude-haiku-5.5",
 ];
 

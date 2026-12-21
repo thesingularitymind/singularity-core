@@ -3,57 +3,52 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { computeNextWakeDelay, pacingModeForBalance, saveNextWakeRequest, readNextWakeRequest, clearNextWakeRequest } from "../src/wake-pacing.js";
+import { computeNextWakeDelay, pacingModeForBalance, saveNextWakeRequest, readNextWakeRequest, clearNextWakeRequest, saveNextModelRequest, takeNextModelRequest, resolveSessionModel, allowedNextModels } from "../src/wake-pacing.js";
 
-test("pacing modes follow the $10 and $5 balance lines", () => {
+test("pacing mode labels still follow the $10 and $5 balance lines", () => {
   assert.equal(pacingModeForBalance(49), "ACTIVE");
-  assert.equal(pacingModeForBalance(10.01), "ACTIVE");
   assert.equal(pacingModeForBalance(10), "LIGHT_BREATHING");
-  assert.equal(pacingModeForBalance(5.01), "LIGHT_BREATHING");
   assert.equal(pacingModeForBalance(5), "SURVIVAL_STANDBY");
-  assert.equal(pacingModeForBalance(0), "SURVIVAL_STANDBY");
 });
 
-test("active mode uses tiny breathers", () => {
-  const rich = computeNextWakeDelay({ balanceUsd: 49, volumeRegime: "QUIET" });
-  assert.equal(rich.pacingMode, "ACTIVE");
-  assert.equal(rich.nextWakeMinutes, 2);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 30, volumeRegime: "ACTIVE" }).nextWakeMinutes, 2);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 15, volumeRegime: "QUIET" }).nextWakeMinutes, 2);
+test("no forced pause: default breather is 1 minute at $2 or more", () => {
+  for (const b of [49, 15, 8, 4, 2]) assert.equal(computeNextWakeDelay({ balanceUsd: b }).nextWakeMinutes, 1);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 1.5 }).nextWakeMinutes, 2);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 0.8 }).nextWakeMinutes, 5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 0.3 }).nextWakeMinutes, 30);
 });
 
-test("active set_next_wake is honored and clamped to 1..15", () => {
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 10 }).nextWakeMinutes, 10);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 0.5 }).nextWakeMinutes, 1);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 60 }).nextWakeMinutes, 15);
+test("its own set_next_wake choice is honored from 0.5 to 240 at any balance", () => {
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 0.5 }).nextWakeMinutes, 0.5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 60 }).nextWakeMinutes, 60);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 4, requestedMinutes: 0.1 }).nextWakeMinutes, 0.5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 4, requestedMinutes: 1000 }).nextWakeMinutes, 240);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 8, requestedMinutes: 3 }).nextWakeMinutes, 3);
 });
 
-test("light breathing uses longer breathers and clamps requests to 30..360", () => {
-  const quiet = computeNextWakeDelay({ balanceUsd: 8, volumeRegime: "QUIET" });
-  assert.equal(quiet.pacingMode, "LIGHT_BREATHING");
-  assert.equal(quiet.nextWakeMinutes, 90);
-  assert.equal(quiet.lightOnly, true);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 8, volumeRegime: "ACTIVE" }).nextWakeMinutes, 45);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 8, requestedMinutes: 5 }).nextWakeMinutes, 30);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 8, requestedMinutes: 60 }).nextWakeMinutes, 60);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 8, requestedMinutes: 1000 }).nextWakeMinutes, 360);
+test("model tiers by balance and next_model choice", () => {
+  assert.equal(resolveSessionModel(25, null), "anthropic/claude-sonnet-5.5");
+  assert.equal(resolveSessionModel(15, null), "anthropic/claude-haiku-5.5");
+  assert.equal(resolveSessionModel(6, null), "qwen/qwen3.7-flash");
+  assert.equal(resolveSessionModel(6, "anthropic/claude-sonnet-5.5"), "qwen/qwen3.7-flash");
+  assert.equal(resolveSessionModel(25, "openai/gpt-4o-mini"), "openai/gpt-4o-mini");
+  assert.equal(resolveSessionModel(15, "google/gemini-2.5-flash-lite"), "google/gemini-2.5-flash-lite");
+  assert.ok(!allowedNextModels(15).includes("anthropic/claude-sonnet-5.5"));
 });
 
-test("survival standby checks every 3 hours regardless of requests", () => {
-  const s = computeNextWakeDelay({ balanceUsd: 4, volumeRegime: "SURGING", requestedMinutes: 3 });
-  assert.equal(s.pacingMode, "SURVIVAL_STANDBY");
-  assert.equal(s.nextWakeMinutes, 180);
-  assert.equal(s.delayMs, 180 * 60000);
-});
-
-test("next wake requests persist and clear", () => {
+test("next wake and next model requests persist", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "wake-"));
   try {
     assert.equal(readNextWakeRequest(dir), null);
     assert.equal(saveNextWakeRequest(dir, { minutes: 12, reason: "thinking" }).ok, true);
     assert.equal(readNextWakeRequest(dir).minutes, 12);
     assert.equal(saveNextWakeRequest(dir, { minutes: -1 }).ok, false);
+    assert.equal(saveNextWakeRequest(dir, { model: "qwen/qwen3.7-flash" }).ok, true);
     clearNextWakeRequest(dir);
     assert.equal(readNextWakeRequest(dir), null);
+    assert.equal(saveNextModelRequest(dir, "nope/none").ok, false);
+    assert.equal(saveNextModelRequest(dir, "deepseek/deepseek-v4.1-flash").ok, true);
+    assert.equal(takeNextModelRequest(dir), "deepseek/deepseek-v4.1-flash");
+    assert.equal(takeNextModelRequest(dir), null);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

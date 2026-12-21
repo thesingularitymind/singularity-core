@@ -1,8 +1,7 @@
 // Self-paced wake scheduling for The Singularity Core.
-// Replaces the old fixed 6 hour sleep with balance and volume aware breathers.
-//   ACTIVE            balance > $10  : keep working continuously, tiny breathers (about 2 min), its own choice clamped to 1 to 15 min
-//   LIGHT_BREATHING   $5 < balance <= $10 : small low-cost work only, longer breathers (45 to 90 min)
-//   SURVIVAL_STANDBY  balance <= $5  : quiet standby, check every 3 hours until fees arrive
+// The Core chooses its own pace. There is no forced pause.
+//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 240 min.
+//   With no choice: 1 min breather while balance >= $2 USDC, 5 min under $1, 30 min under $0.50.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 
@@ -15,6 +14,25 @@ export const PACING = {
 export const ACTIVE_ABOVE_USD = 10;
 export const SURVIVAL_AT_OR_BELOW_USD = 5;
 export const HAIKU_MODEL = "anthropic/claude-haiku-5.5";
+export const SONNET_MODEL = "anthropic/claude-sonnet-5.5";
+export const CHEAP_THINKING_MODEL = "qwen/qwen3.7-flash";
+
+// Verified Dec 20, 2026 against GET https://sol.blockrun.ai/api/v1/models (prices per 1M tokens).
+export const MODEL_MENU = [
+  { id: "qwen/qwen3.7-flash", tier: "cheap", input: 0.03, output: 0.13 },
+  { id: "deepseek/deepseek-v4.1-flash", tier: "cheap", input: 0.093, output: 0.186 },
+  { id: "google/gemini-2.5-flash-lite", tier: "cheap", input: 0.1, output: 0.4 },
+  { id: "openai/gpt-6-luna", tier: "cheap", input: 0.1, output: 0.5 },
+  { id: "openai/gpt-4o-mini", tier: "cheap", input: 0.15, output: 0.6 },
+  { id: "zai/glm-5.3-flash", tier: "cheap", input: 0.15, output: 0.5 },
+  { id: "anthropic/claude-haiku-5.5", tier: "mid", input: 0.1, output: 0.5 },
+  { id: "anthropic/claude-sonnet-5.5", tier: "flagship", input: 2.0, output: 10.0 },
+];
+export const CHEAP_MODEL_IDS = MODEL_MENU.filter((m) => m.tier === "cheap").map((m) => m.id);
+export const MIN_WAKE_MINUTES = 0.5;
+export const MAX_WAKE_MINUTES = 240;
+export const FLAGSHIP_MIN_USD = 20;
+export const MID_MIN_USD = 10;
 
 export function pacingModeForBalance(balanceUsd) {
   const bal = Number(balanceUsd);
@@ -32,37 +50,52 @@ function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
 }
 
+// Models the Core may pick for its next session at a given balance.
+export function allowedNextModels(balanceUsd) {
+  const bal = Number(balanceUsd) || 0;
+  if (bal >= FLAGSHIP_MIN_USD) return MODEL_MENU.map((m) => m.id);
+  if (bal >= MID_MIN_USD) return MODEL_MENU.filter((m) => m.tier !== "flagship").map((m) => m.id);
+  return [...CHEAP_MODEL_IDS];
+}
+
+export function defaultModelForBalance(balanceUsd) {
+  const bal = Number(balanceUsd) || 0;
+  if (bal >= FLAGSHIP_MIN_USD) return SONNET_MODEL;
+  if (bal >= MID_MIN_USD) return HAIKU_MODEL;
+  return CHEAP_THINKING_MODEL;
+}
+
+export function resolveSessionModel(balanceUsd, preferredModel) {
+  const pref = preferredModel ? String(preferredModel).trim() : null;
+  if (pref && allowedNextModels(balanceUsd).includes(pref)) return pref;
+  return defaultModelForBalance(balanceUsd);
+}
+
 export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", requestedMinutes = null } = {}) {
   const bal = Number.isFinite(Number(balanceUsd)) ? Number(balanceUsd) : 0;
   const mode = pacingModeForBalance(bal);
-  const busy = isVolumeBusy(volumeRegime);
   const reqNum = requestedMinutes == null || requestedMinutes === "" ? null : Number(requestedMinutes);
   const hasReq = reqNum != null && Number.isFinite(reqNum) && reqNum > 0;
   let minutes;
   let wakeReason;
   let honoredRequest = false;
 
-  if (mode === PACING.SURVIVAL_STANDBY) {
-    minutes = 180;
-    wakeReason = "Survival standby: balance at or below $5 USDC, checking every 3 hours until new fee USDC arrives";
-  } else if (mode === PACING.LIGHT_BREATHING) {
-    minutes = busy ? 45 : 90;
-    wakeReason = busy
-      ? "Light breathing: balance between $5 and $10 USDC, volume picking up, small low-cost session in 45 minutes"
-      : "Light breathing: balance between $5 and $10 USDC, volume quiet, small low-cost session in 90 minutes";
-    if (hasReq) {
-      minutes = clamp(reqNum, 30, 360);
-      honoredRequest = true;
-      wakeReason = "Light breathing: honored its own set_next_wake request (clamped to 30 to 360 minutes)";
-    }
-  } else {
+  if (hasReq) {
+    minutes = clamp(reqNum, MIN_WAKE_MINUTES, MAX_WAKE_MINUTES);
+    honoredRequest = true;
+    wakeReason = "Honored its own set_next_wake choice (kept between 0.5 and 240 minutes)";
+  } else if (bal >= 2) {
+    minutes = 1;
+    wakeReason = "No pace chosen: short 1 minute breather before the next session";
+  } else if (bal >= 1) {
     minutes = 2;
-    wakeReason = "Active: healthy balance above $10 USDC, tiny breather before continuing";
-    if (hasReq) {
-      minutes = clamp(reqNum, 1, 15);
-      honoredRequest = true;
-      wakeReason = "Active: honored its own set_next_wake request (clamped to 1 to 15 minutes)";
-    }
+    wakeReason = "No pace chosen: balance under $2 USDC, 2 minute breather";
+  } else if (bal >= 0.5) {
+    minutes = 5;
+    wakeReason = "No pace chosen: balance under $1 USDC, 5 minute breather to stretch the cheap thinking budget";
+  } else {
+    minutes = 30;
+    wakeReason = "No pace chosen: balance under $0.50 USDC, 30 minute breather so it never runs to $0.00";
   }
   minutes = Math.round(minutes * 100) / 100;
   return {
@@ -75,6 +108,7 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
     requestedMinutes: hasReq ? reqNum : null,
     honoredRequest,
     lightOnly: mode !== PACING.ACTIVE,
+    defaultModel: defaultModelForBalance(bal),
   };
 }
 
@@ -82,12 +116,13 @@ function requestPath(dataDir) {
   return path.join(dataDir, "studio", "next-wake-request.json");
 }
 
-export function saveNextWakeRequest(dataDir, { minutes, reason } = {}) {
-  const m = Number(minutes);
-  if (!Number.isFinite(m) || m <= 0) return { ok: false, error: "minutes must be a positive number" };
+export function saveNextWakeRequest(dataDir, { minutes, reason, model } = {}) {
+  const m = minutes == null || minutes === "" ? null : Number(minutes);
+  if (m != null && (!Number.isFinite(m) || m <= 0)) return { ok: false, error: "minutes must be a positive number" };
+  if (m == null && !model) return { ok: false, error: "give minutes, next_model, or both" };
   const file = requestPath(dataDir);
   mkdirSync(path.dirname(file), { recursive: true });
-  const rec = { minutes: m, reason: String(reason || "").slice(0, 300), requestedAt: new Date().toISOString() };
+  const rec = { minutes: m, model: model ? String(model).trim() : null, reason: String(reason || "").slice(0, 300), requestedAt: new Date().toISOString() };
   writeFileSync(file, JSON.stringify(rec, null, 2));
   return { ok: true, request: rec };
 }
@@ -97,7 +132,7 @@ export function readNextWakeRequest(dataDir) {
     const file = requestPath(dataDir);
     if (!existsSync(file)) return null;
     const rec = JSON.parse(readFileSync(file, "utf8"));
-    return rec && Number.isFinite(Number(rec.minutes)) ? rec : null;
+    return rec && (Number.isFinite(Number(rec.minutes)) && rec.minutes != null || rec.model) ? rec : null;
   } catch {
     return null;
   }
@@ -105,4 +140,33 @@ export function readNextWakeRequest(dataDir) {
 
 export function clearNextWakeRequest(dataDir) {
   try { rmSync(requestPath(dataDir), { force: true }); } catch {}
+}
+
+// Model chosen by the Core for its next session. Kept in its own file because the
+// wake request is cleared right after the session that set it ends.
+function modelPath(dataDir) {
+  return path.join(dataDir, "studio", "next-model-request.json");
+}
+
+export function saveNextModelRequest(dataDir, model) {
+  const id = String(model || "").trim();
+  if (!MODEL_MENU.some((m) => m.id === id)) {
+    return { ok: false, error: "unknown model " + id, modelMenu: MODEL_MENU.map((m) => m.id) };
+  }
+  const file = modelPath(dataDir);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ model: id, requestedAt: new Date().toISOString() }, null, 2));
+  return { ok: true, model: id };
+}
+
+export function takeNextModelRequest(dataDir) {
+  try {
+    const file = modelPath(dataDir);
+    if (!existsSync(file)) return null;
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    rmSync(file, { force: true });
+    return rec && rec.model ? String(rec.model) : null;
+  } catch {
+    return null;
+  }
 }

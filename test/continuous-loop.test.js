@@ -58,8 +58,8 @@ test("light breathing balance still wraps up on a text-only reply", async () => 
 });
 
 test("active breathers are tiny and set_next_wake is clamped to 1..15", () => {
-  assert.equal(computeNextWakeDelay({ balanceUsd: 54, volumeRegime: "QUIET" }).nextWakeMinutes, 2);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 54, requestedMinutes: 60 }).nextWakeMinutes, 15);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 15, requestedMinutes: 45 }).nextWakeMinutes, 15);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 54, requestedMinutes: 0.2 }).nextWakeMinutes, 1);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 54, volumeRegime: "QUIET" }).nextWakeMinutes, 1);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 54, requestedMinutes: 60 }).nextWakeMinutes, 60);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 15, requestedMinutes: 45 }).nextWakeMinutes, 45);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 54, requestedMinutes: 0.2 }).nextWakeMinutes, 0.5);
 });

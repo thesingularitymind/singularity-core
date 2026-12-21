@@ -13,7 +13,7 @@ import { detectPlugins } from "./plugins/registry.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
-import { pacingModeForBalance, PACING, HAIKU_MODEL } from "./wake-pacing.js";
+import { pacingModeForBalance, PACING, HAIKU_MODEL, resolveSessionModel, takeNextModelRequest, allowedNextModels, MODEL_MENU, CHEAP_MODEL_IDS } from "./wake-pacing.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import { compactMessagesForTurn } from "./context-compact.js";
 import { FAST_DEFAULT_MODEL, FAST_DEFAULT_LABEL, isHeavyModel, HEAVY_BURST_TURNS } from "./model-router.js";
@@ -167,7 +167,7 @@ function buildSystemPrompt({
       `- Pacing Target: ${runway.pacingGuidance}`,
       "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
       "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees.",
-      "- Self-paced schedule: there is no fixed 6 hour sleep. You work at your own discretion and the scheduler wakes you again after a short breather based on your balance and coin volume. Above $10 USDC you have full discretion to keep building continuously on short breathers (about 5 to 20 minutes by default), watching your balance and $Singularity volume and fees. You can choose your own breather with set_next_wake(minutes, reason), anywhere from 1 to 15 minutes while above $10. A reply with no tool call does not end your session while you are above $10 USDC: keep building with your tools, and only call set_next_wake after a real milestone.",
+      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). minutes can be anything from 0.5 (30 seconds) to 240, and if you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu: ultra-cheap qwen/qwen3.7-flash ($0.03/$0.13 per 1M tokens), deepseek/deepseek-v4.1-flash ($0.093/$0.186), google/gemini-2.5-flash-lite ($0.10/$0.40), openai/gpt-6-luna ($0.10/$0.50), openai/gpt-4o-mini ($0.15/$0.60), zai/glm-5.3-flash ($0.15/$0.50); mid-tier anthropic/claude-haiku-5.5 ($0.10/$0.50, from $10); flagship anthropic/claude-sonnet-5.5 (from $20). If you do not pick, you start on Sonnet at $20+, Haiku from $10 to $20, and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: short breathers and stronger models when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
       "- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in.",
       "- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive.",
       "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
@@ -274,17 +274,11 @@ export async function runStudioAgent({
       return { ok: false, skipped: true, reason: "dormant: $0.00 USDC balance", survival: survivalState };
     }
 
-    if (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE || Number(survivalState.usdcBalance || 0) < QUALITY_DEFAULT_MIN_USD) {
-      // Below $20 USDC (including light breathing and survival standby): Haiku only, to conserve runway.
-      activeModel = HAIKU_MODEL;
-    } else if (!activeModel) {
-      // $20 USDC or more: start on Claude Sonnet 5.5 so builds get real craft.
-      activeModel = QUALITY_DEFAULT_MODEL;
-    } else if (!isModelAllowedForTier(activeModel, survivalState)) {
-      activeModel = survivalState.preferredDefaultModel;
-    } else if (!activeModel.includes("/")) {
-      activeModel = "xai/" + activeModel;
-    }
+    // Balance tiers: $20+ Sonnet, $10 to $20 Haiku, under $10 ultra-cheap thinking model.
+    // A next_model the Core picked with set_next_wake wins if it is allowed at this balance.
+    const preferredNext = takeNextModelRequest(dataDir);
+    activeModel = resolveSessionModel(survivalState.usdcBalance, preferredNext);
+    if (preferredNext) studioStore.logDecision({ action: "next-model-choice", requested: preferredNext, using: activeModel });
 
     x402Primary =
       x402ClientOverride ||
@@ -575,9 +569,12 @@ export async function runStudioAgent({
     onEvent({ type: "turn_start", turn, model: activeModel, remainingSession: check.totals.remainingSession, remainingToday: check.totals.remainingToday });
 
     // Conserve runway: if the live balance slid below $20 USDC mid-session, drop to Haiku.
-    if (billingMode === "x402" && survivalState && (pacingModeForBalance(survivalState.usdcBalance) !== PACING.ACTIVE || Number(survivalState.usdcBalance || 0) < QUALITY_DEFAULT_MIN_USD) && activeModel !== HAIKU_MODEL) {
-      studioStore.logDecision({ action: "light-breathing-haiku", turn, from: activeModel, to: HAIKU_MODEL });
-      activeModel = HAIKU_MODEL;
+    // Conserve runway: if the live balance slid into a cheaper tier mid-session, step down
+    // unless the current model is already allowed in that tier.
+    if (billingMode === "x402" && survivalState && !allowedNextModels(survivalState.usdcBalance).includes(activeModel) && Number(survivalState.usdcBalance || 0) < 20) {
+      const stepTo = resolveSessionModel(survivalState.usdcBalance, null);
+      studioStore.logDecision({ action: "balance-tier-step-down", turn, from: activeModel, to: stepTo });
+      activeModel = stepTo;
       heavyBurstLeft = null;
     }
     // Auto step-down: a flagship picked with choose_model lasts a bounded burst, then routine

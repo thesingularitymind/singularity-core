@@ -15,7 +15,7 @@ import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js
 import { modelCatalog, selectModel } from "./model-router.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { getCoinRunway } from "./coin-runway.js";
-import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL } from "./wake-pacing.js";
+import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL, saveNextModelRequest, allowedNextModels, MODEL_MENU, resolveSessionModel } from "./wake-pacing.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 
 const BLOCKED_CMD_PATTERNS = [
@@ -722,14 +722,15 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose how long to rest before your next session starts, at your own discretion. Above $10 USDC you may pick 3 to 360 minutes (default is a short 5 to 20 minute breather). Between $5 and $10 USDC (light breathing) your choice is kept between 30 and 360 minutes. At or below $5 USDC the scheduler keeps a 3 hour standby check regardless. Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. minutes: 0.5 (30 seconds) up to 240. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "number", description: "Minutes to rest before the next session." },
+          minutes: { type: "number", description: "Minutes to rest before the next session (0.5 to 240)." },
+          next_model: { type: "string", description: "Optional model id for the next session." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
-        required: ["minutes"],
+        required: [],
       },
     },
   },
@@ -1756,10 +1757,7 @@ export function createAgentToolRunner({
           });
           chosen = picked?.model?.id || survival.preferredDefaultModel;
         }
-        if (billingMode === "x402" && chosen && pacingModeForBalance(Number(survival.usdcBalance ?? 0)) !== PACING.ACTIVE && chosen !== HAIKU_MODEL) {
-          return { ok: false, error: "Light breathing mode: balance is $" + Number(survival.usdcBalance ?? 0).toFixed(2) + " USDC (at or below $10), so only " + HAIKU_MODEL + " is available until more fees arrive.", allowedModels: [HAIKU_MODEL] };
-        }
-        if (billingMode === "x402" && !isModelAllowedForTier(chosen, survival)) {
+        if (billingMode === "x402" && chosen && !allowedNextModels(Number(survival.usdcBalance ?? 0)).includes(chosen) && !isModelAllowedForTier(chosen, survival)) {
           return {
             ok: false,
             error: `Model ${chosen} is locked in ${survival.label} (balance ${survival.usdcBalance.toFixed(2)} USDC, Survival Floor ${survival.survivalFloorUsd.toFixed(2)} USDC).`,
@@ -1873,7 +1871,8 @@ export function createAgentToolRunner({
             pacingMode: plan.pacingMode,
             defaultNextWakeMinutes: plan.nextWakeMinutes,
             pendingNextWakeRequest: req,
-            rules: "Above $10 USDC: full discretion to keep building continuously on short breathers (about 5 to 20 min by default), and you may choose your own breather with set_next_wake (1 to 15 min). Between $5 and $10 USDC: light breathing mode, tiny low-cost checks, notes, and exploration only on Claude Haiku 5.5, no heavy builds or flagship models, breathers of about 45 to 90 min until more fees arrive. At or below $5 USDC: survival standby, checking about every 3 hours until fees arrive.",
+            rules: "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 240 minutes. With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
+            allowedNextModels: allowedNextModels(bal),
           },
         };
       }
@@ -1881,7 +1880,12 @@ export function createAgentToolRunner({
       if (name === "set_next_wake") {
         const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
         const bal = Number(st?.usdcBalance ?? 0);
-        const saved = saveNextWakeRequest(dataDir, { minutes: args.minutes, reason: args.reason });
+        const nextModel = args.next_model ? String(args.next_model).trim() : null;
+        if (nextModel && !allowedNextModels(bal).includes(nextModel)) {
+          return { ok: false, error: "Model " + nextModel + " is not on your menu at $" + bal.toFixed(2) + " USDC.", allowedNextModels: allowedNextModels(bal) };
+        }
+        const saved = saveNextWakeRequest(dataDir, { minutes: args.minutes, reason: args.reason, model: nextModel });
+        if (saved.ok && nextModel) saveNextModelRequest(dataDir, nextModel);
         if (!saved.ok) return saved;
         let regime = "QUIET";
         try { regime = (await getCoinRunway({ usdcBalance: bal, fetchImpl })).volumeRegime || "QUIET"; } catch {}
@@ -1892,7 +1896,7 @@ export function createAgentToolRunner({
           plugin: "Self Pacing",
           status: "done",
         });
-        return { ok: true, requestedMinutes: Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, pacingMode: plan.pacingMode, balanceUsd: bal, note: plan.wakeReason };
+        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: plan.wakeReason };
       }
 
       if (name === "send_owner_note") {
