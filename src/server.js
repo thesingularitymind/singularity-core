@@ -10,7 +10,7 @@ import { ensureInitReaper, cleanupStrayProcesses, processSnapshot, killGroup } f
 // If Node is PID 1 (Railway start command "node src/server.js"), hand PID 1 to tini so orphaned
 // Chrome/Xvfb helper processes get reaped instead of piling up as zombies until fork fails.
 ensureInitReaper();
-import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync, renameSync } from "node:fs";
 import path from "node:path";
 import { openStudioStore } from "./studio-store.js";
 import { repairNoFetchStub } from "./vendor-bundle.js";
@@ -657,6 +657,43 @@ const server = http.createServer(async (req, res) => {
       const saved = inbox.addOwnerMessage({ body: parsed.message ?? parsed.body, title: parsed.title });
       if (!saved.ok) return sendJson({ error: saved.error }, 400);
       return sendJson({ ok: true, message: saved.message });
+    }
+
+    if (p === "/api/mind/admin/delete" && m === "POST") {
+      const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+      const chunks = [];
+      let total = 0;
+      for await (const ch of req) {
+        total += ch.length;
+        if (total > 16384) return sendJson({ error: "payload too large" }, 413);
+        chunks.push(ch);
+      }
+      let parsed = {};
+      if (chunks.length) {
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+        catch { return sendJson({ error: "invalid json" }, 400); }
+      }
+      const ids = (v) => new Set((Array.isArray(v) ? v : []).map((x) => String(x)));
+      const pieceIds = ids(parsed.pieceIds);
+      const journalIds = ids(parsed.journalIds);
+      const studioDir = path.join(DATA_DIR, "studio");
+      const removeIds = (file, wanted) => {
+        const f = path.join(studioDir, file);
+        if (!wanted.size || !existsSync(f)) return [];
+        const list = JSON.parse(readFileSync(f, "utf8"));
+        if (!Array.isArray(list)) return [];
+        const removed = list.filter((x) => x && wanted.has(String(x.id))).map((x) => String(x.id));
+        if (!removed.length) return [];
+        const kept = list.filter((x) => !(x && wanted.has(String(x.id))));
+        const tmp = f + ".tmp-" + process.pid;
+        writeFileSync(tmp, JSON.stringify(kept, null, 2));
+        renameSync(tmp, f);
+        return removed;
+      };
+      const removedPieces = removeIds("pieces.json", pieceIds);
+      const removedJournals = removeIds("journal.json", journalIds);
+      return sendJson({ ok: true, removedPieces, removedJournals });
     }
 
     const ackMatch = p.match(/^\/api\/mind\/owner-notes\/([A-Za-z0-9_-]+)\/ack$/);
