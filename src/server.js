@@ -13,6 +13,7 @@ ensureInitReaper();
 import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openStudioStore } from "./studio-store.js";
+import { repairNoFetchStub } from "./vendor-bundle.js";
 import { openStore } from "./store.js";
 import { openBudgetLedger } from "./budget.js";
 import { detectPlugins } from "./plugins/registry.js";
@@ -715,6 +716,16 @@ const server = http.createServer(async (req, res) => {
       if (isHtml) {
         headers["content-security-policy"] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app";
       }
+      if (isHtml || ext === "js" || ext === "mjs") {
+        // Serve project HTML/JS with the rejecting __noFetch stub repaired so local .glb/texture loads work.
+        const raw = readFileSync(full, "utf8");
+        const fixed = repairNoFetchStub(raw);
+        if (fixed !== raw) {
+          const buf = Buffer.from(fixed, "utf8");
+          res.writeHead(200, { ...BASE_HEADERS, ...headers, "content-length": buf.length });
+          return res.end(m === "HEAD" ? undefined : buf);
+        }
+      }
       return sendFile(res, full, headers, m);
     }
 
@@ -749,7 +760,7 @@ const server = http.createServer(async (req, res) => {
           ...BASE_HEADERS, ...cors,
           "content-type": "text/html; charset=utf-8",
           "content-length": buf.length,
-          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts; " + frameCsp,
+          "content-security-policy": "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; connect-src data: blob:; sandbox allow-scripts; " + frameCsp,
           "cache-control": "public, max-age=60",
         });
         return res.end(m === "HEAD" ? undefined : buf);

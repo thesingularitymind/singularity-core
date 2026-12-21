@@ -7,7 +7,7 @@ import { copyGuard } from "./guard.js";
 
 export const STRICT_SANDBOX = "allow-scripts";
 export const STRICT_CSP =
-  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self';";
+  "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src data: blob:; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'self';";
 export const STRICT_PERMISSIONS_POLICY =
   "camera=(), microphone=(), geolocation=(), clipboard-read=(), clipboard-write=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=()";
 export const IFRAME_ALLOW_ATTR =
@@ -121,10 +121,39 @@ const TOOL_FORBIDDEN = [
   { code: "TOOL_NO_FS_NET", re: /\b(node:fs|node:http|node:https|node:net|node:dgram|node:dns|fetch\s*\(|XMLHttpRequest|WebSocket)\b/, detail: "Self-tool may not access filesystem or network." },
 ];
 
+// Binary payloads are not prose. Strip base64 data URIs, bare base64 blobs (embedded .glb/.png/.mp4
+// assets), and binary file bytes before running text-only content rules, so random base64 substrings
+// such as "fAgyv9qELj9j" never trip NO_HATE_OR_SLURS. Real readable text is left untouched.
+const BINARY_EXTS = new Set([".mp4", ".webm", ".glb", ".gltf", ".bin", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp3", ".wav", ".ogg", ".stl", ".3mf", ".rbxl", ".hdr", ".ktx2", ".zip", ".pdf"]);
+export function stripBinaryPayloads(input) {
+  let s = String(input || "");
+  if (!s) return s;
+  // Looks like raw binary bytes decoded as text: skip content scanning entirely.
+  const sample = s.slice(0, 20000);
+  let bad = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const c = sample.charCodeAt(i);
+    if (c === 0 || c === 0xfffd || (c < 9) || (c > 13 && c < 32)) bad++;
+  }
+  if (sample.length > 0 && bad / sample.length > 0.02) return "";
+  s = s.replace(/data:[A-Za-z0-9.+\/-]*(?:;[A-Za-z0-9.+\/=-]+)*;base64,[A-Za-z0-9+\/=\s_-]{16,}/gi, " /*data-uri*/ ");
+  // Bare base64 runs of 100+ chars (quoted blobs, JSON values, wrapped lines).
+  s = s.replace(/[A-Za-z0-9+\/]{100,}={0,2}/g, (m) => ((/[0-9+\/]/.test(m) || (/[a-z]/.test(m) && /[A-Z]/.test(m))) ? " /*base64*/ " : m));
+  return s;
+}
+
+export function isBinaryPath(filePath) {
+  const m = String(filePath || "").toLowerCase().match(/\.[a-z0-9]+$/);
+  return !!m && BINARY_EXTS.has(m[0]);
+}
+
 // Strip inlined vendor script blocks before scanning code so minified Three.js/Phaser internals
 // do not cause false positives while the Mind's own code is still 100% strictly checked.
 function stripInlinedVendors(code) {
-  return String(code || "").replace(/<script\s+data-mind-vendor="[^"]+">[\s\S]*?<\/script>/gi, "/* vendored-lib */");
+  return String(code || "")
+    .replace(/<script\s+data-mind-vendor="[^"]+">[\s\S]*?<\/script>/gi, "/* vendored-lib */")
+    // The platform's local-only __noFetch loader shim calls fetch for data:/blob:/same-origin assets only.
+    .replace(/window\.__noFetch\s*=\s*function\s*\(u,\s*o\)\s*\{[\s\S]*?network disabled"\)\);\};/g, "/* local-asset-loader */");
 }
 
 export function checkSafety(piece) {
@@ -156,7 +185,7 @@ export function checkSafety(piece) {
     piece.code,
   ].filter(Boolean).join("\n");
 
-  const allBlob = textBlob + "\n" + codeBlob;
+  const allBlob = stripBinaryPayloads(textBlob + "\n" + codeBlob);
 
   for (const rule of RULES) {
     const target = rule.scope === "code" ? codeBlob : allBlob;
@@ -168,7 +197,7 @@ export function checkSafety(piece) {
   }
 
   // Enforce copyGuard on public prose fields (title + note + body)
-  const copyRes = copyGuard(textBlob);
+  const copyRes = copyGuard(stripBinaryPayloads(textBlob));
   if (!copyRes.ok) {
     for (const c of copyRes.hits) {
       reasons.push({ code: "COPY_GUARD_" + String(c.id || "RULE").toUpperCase(), severity: "medium", detail: c.why, match: c.match });

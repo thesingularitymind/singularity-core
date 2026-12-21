@@ -108,7 +108,7 @@ try {
     assert.deepEqual(b.inlinedVendors, ["mind-noise.js"]);
     assert.match(b.html, /MindNoise/);
     assert.match(b.html, /Content-Security-Policy/);
-    assert.match(b.html, /connect-src 'none'/);
+    assert.match(b.html, /connect-src data: blob:/);
     assert.ok(!b.html.includes("singularity-mind-daily-v3"), "Must not inline path-traversed files");
   });
 

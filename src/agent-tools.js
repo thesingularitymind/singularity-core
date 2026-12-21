@@ -1093,7 +1093,7 @@ export function createAgentToolRunner({
 
         const rawHtml = readFileSync(entryFull, "utf8");
         const preSafety = checkSafety({ title: args.project, sourceHtml: rawHtml, sandbox: STRICT_SANDBOX });
-        const bundled = bundleCreationHtml(rawHtml, { vendorDir, projectDir: projDir });
+        const bundled = bundleCreationHtml(rawHtml, { vendorDir, projectDir: projDir, entryDir: path.dirname(entryFull), projectRoot: projDir });
 
         const desktop = await renderHtmlInHeadlessChrome(bundled.html, {
           width: 1280,
@@ -1163,7 +1163,7 @@ export function createAgentToolRunner({
             studioStore.logDecision({ action: "quarantined", id, project: args.project, title: piece.title, reasons: report.reasons });
             return { ok: false, quarantined: true, quarantinePath: q.path, reasons: report.reasons };
           }
-          const bundled = bundleCreationHtml(sourceHtml, { vendorDir, projectDir: projDir });
+          const bundled = bundleCreationHtml(sourceHtml, { vendorDir, projectDir: projDir, entryDir: path.dirname(entryFull), projectRoot: projDir });
           piece.html = bundled.html;
           piece.inlinedVendors = bundled.inlinedVendors;
           piece.inlinedAssets = bundled.inlinedAssets;
