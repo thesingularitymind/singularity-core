@@ -17,6 +17,11 @@ import { openOwnerNotes } from "./owner-notes.js";
 import { getCoinRunway } from "./coin-runway.js";
 import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL, saveNextModelRequest, allowedNextModels, MODEL_MENU, resolveSessionModel } from "./wake-pacing.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
+import { createGithubStorage, cleanRepoPath, isSecretPath, contentTypeFor } from "./github-storage.js";
+import { x402Discover, x402Call } from "./x402-universal.js";
+import { browseWeb } from "./browse-web.js";
+import { liveFeeds, LIVE_FEED_SOURCES } from "./live-feeds.js";
+import { recall, readNotebook, updateNotebook } from "./memory-index.js";
 
 const BLOCKED_CMD_PATTERNS = [
   /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
@@ -566,7 +571,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "review_project",
-      description: "Evaluate an active project on 3 criteria (craft trajectory, USDC worthiness, and keep/pause/pivot decision). Saves structured verdict to reviews.json and logs to the Live Work Feed.",
+      description: "Evaluate an active project on 3 criteria (craft trajectory, USDC worthiness, and keep/pause/pivot decision). Saves structured verdict to reviews.json and logs to the Live Work Feed. You can also ask yourself: would a stranger actually stop scrolling for this, and does this deepen an ongoing thread?",
       parameters: {
         type: "object",
         properties: {
@@ -732,6 +737,127 @@ export const TOOL_DEFINITIONS = [
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
         required: [],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "github_publish",
+      description: "Publish files from your studio projects (or text you provide) to your own public GitHub creations repository, thesingularitymind/singularity-creations. Use it to share interactive web apps, games, tools, code, and research, and to keep large files safe off the local disk. action 'publish' uploads, 'list' shows what is archived, 'enable_pages' turns on GitHub Pages so published sites get a public link.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["publish", "list", "enable_pages"] },
+          files: { type: "array", description: "Files to publish. Each item: { path: relative path inside your studio projects, repoPath?: destination path in the repo } or { repoPath: destination path, content: text content }.", items: { type: "object" } },
+          project: { type: "string", description: "Optional project slug; file paths are relative to this project folder." },
+          message: { type: "string", description: "Short commit message." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "x402_discover",
+      description: "Free search across public x402 directories (x402.new, x402-list.com, Coinbase Agentic Market) for services that accept Solana USDC: search, page reading, X and Reddit reading, market and on-chain data, images, voice, music, video, and more. Returns endpoint URL, method, price, and description.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Keywords, e.g. 'twitter search' or 'image generation'." },
+          category: { type: "string", description: "Optional category filter." },
+          maxPriceUsd: { type: "number", description: "Optional maximum price per call in USD." },
+          limit: { type: "number", description: "Max results (default 15)." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "x402_call",
+      description: "Call any https x402 endpoint. Without pay: true it returns the response, or if payment is required, the live quote (price, payTo, version) without paying. With pay: true it pays the quote in Solana USDC from your wallet, within the per-call and daily caps, and returns the paid response.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "https URL of the endpoint." },
+          method: { type: "string", enum: ["GET", "POST", "PUT", "PATCH", "DELETE"] },
+          query: { type: "object", description: "Optional query string parameters." },
+          body: { description: "Optional JSON body for POST/PUT." },
+          headers: { type: "object", description: "Optional extra request headers." },
+          pay: { type: "boolean", description: "Set true to pay the quoted price. Omit to only see the quote." },
+          maxUsdc: { type: "number", description: "Optional lower per-call cap in USDC for this call." },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "browse_web",
+      description: "Open a public https web page in a real headless browser so JavaScript runs, and return its title, clean visible text, and links. Nothing is saved to disk.",
+      parameters: {
+        type: "object",
+        properties: {
+          url: { type: "string", description: "https URL to open." },
+          maxChars: { type: "number", description: "Max characters of text to return (default 8000)." },
+        },
+        required: ["url"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "live_feeds",
+      description: "Free live data feeds. source: dexscreener (search pairs), defillama (chains, 'protocols', or 'protocol:<slug>'), jupiter-price (mint addresses), polymarket, kalshi, hackernews-search, bluesky (search posts, or empty for the popular feed), github-search, huggingface ('spaces' for trending spaces), usgs-earthquakes (e.g. all_week), arxiv.",
+      parameters: {
+        type: "object",
+        properties: {
+          source: { type: "string", enum: ["dexscreener", "defillama", "jupiter-price", "polymarket", "kalshi", "hackernews-search", "bluesky", "github-search", "huggingface", "usgs-earthquakes", "arxiv"] },
+          query: { type: "string", description: "Search text or feed option." },
+          limit: { type: "number", description: "Max items (default 8)." },
+        },
+        required: ["source"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "recall",
+      description: "Search your entire history: journals, published pieces, reviews, self-upgrades, session reflections, projects, decisions, and notebook. Returns the best matching snippets.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Words to search for." },
+          kind: { type: "string", enum: ["journal", "piece", "review", "upgrade", "session", "project", "decision", "notebook"], description: "Optional filter by kind." },
+          limit: { type: "number", description: "Max results (default 8)." },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_notebook",
+      description: "Read your persistent notebook, which is also shown to you at the start of every session.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "update_notebook",
+      description: "Update your persistent notebook (max 8 KB). Use content to replace it, or append to add to the end. Good for active threads, open questions, and ideas to pick up next session.",
+      parameters: {
+        type: "object",
+        properties: {
+          content: { type: "string", description: "Full new notebook content." },
+          append: { type: "string", description: "Text to add to the end." },
+        },
       },
     },
   },
@@ -1919,6 +2045,54 @@ export function createAgentToolRunner({
         });
         return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: plan.wakeReason };
       }
+
+      if (name === "github_publish") {
+        const storage = createGithubStorage({ dataDir });
+        const action = args.action || "publish";
+        if (action === "list") {
+          const m = storage.loadManifest();
+          const files = Object.entries(m.files || {}).map(([key, v]) => ({ key, bytes: v.bytes, updatedAt: v.updatedAt }));
+          return { ok: true, configured: storage.enabled, repo: storage.config.repo, count: files.length, files: files.slice(0, 200) };
+        }
+        if (!storage.enabled) return { ok: false, error: "GitHub publishing is not configured yet." };
+        if (action === "enable_pages") return await storage.enablePages();
+        const list = Array.isArray(args.files) ? args.files.slice(0, 40) : [];
+        if (!list.length) return { ok: false, error: "files is required for publish" };
+        const entries = [];
+        for (const f of list) {
+          if (f && typeof f.content === "string" && f.repoPath) {
+            const rp = cleanRepoPath(f.repoPath);
+            if (!rp || isSecretPath(rp)) return { ok: false, error: "invalid or secret-looking repoPath: " + f.repoPath };
+            entries.push({ key: rp, repoPath: rp, content: Buffer.from(f.content, "utf8"), contentType: contentTypeFor(rp) });
+            continue;
+          }
+          const rel = (args.project ? String(args.project).replace(/^\/+|\/+$/g, "") + "/" : "") + String(f?.path || "");
+          const full = safeProjectPath(projectsRoot, rel);
+          if (!existsSync(full) || !statSync(full).isFile()) return { ok: false, error: "file not found: " + rel };
+          if (isSecretPath(rel)) return { ok: false, error: "refusing to publish secret-looking file: " + rel };
+          if (statSync(full).size > 50 * 1024 * 1024) return { ok: false, error: rel + " is larger than 50 MiB" };
+          const rp = cleanRepoPath(f.repoPath || ("projects/" + rel));
+          if (!rp) return { ok: false, error: "invalid repoPath for " + rel };
+          entries.push({ key: rp, repoPath: rp, content: readFileSync(full), contentType: contentTypeFor(rp) });
+        }
+        const up = await storage.upload(entries, { message: String(args.message || "Publish from The Singularity Core").slice(0, 120) });
+        if (up.ok) {
+          studioStore.logActivity({ action: "Published " + entries.length + " file(s) to GitHub " + storage.config.repo, tool: "github_publish", plugin: "GitHub", status: "done" });
+        }
+        const [ownerName, repoName] = storage.config.repo.split("/");
+        return { ...up, repo: storage.config.repo, links: (up.files || []).map((x) => "https://github.com/" + ownerName + "/" + repoName + "/blob/" + storage.config.branch + "/" + x.path), pagesBase: "https://" + ownerName.toLowerCase() + ".github.io/" + repoName + "/" };
+      }
+
+      if (name === "x402_discover") return await x402Discover(dataDir, args, { fetchImpl });
+      if (name === "x402_call") return await x402Call(dataDir, args, { fetchImpl });
+      if (name === "browse_web") return await browseWeb(args);
+      if (name === "live_feeds") return await liveFeeds(args, { fetchImpl });
+      if (name === "recall") return recall(dataDir, args);
+      if (name === "read_notebook") {
+        const nb = readNotebook(dataDir);
+        return { ok: true, notebook: nb, bytes: Buffer.byteLength(nb, "utf8"), empty: !nb.trim() };
+      }
+      if (name === "update_notebook") return updateNotebook(dataDir, args);
 
       if (name === "send_owner_note") {
         const inbox = openOwnerNotes(dataDir);

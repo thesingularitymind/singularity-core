@@ -1,5 +1,7 @@
 // Persistent local store for The Singularity Core Living World, studio wall, build log, projects, requests, feedback, previews, and quarantine.
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync, existsSync, readdirSync } from "node:fs";
+import { mkdirSync, readFileSync, appendFileSync, existsSync, readdirSync } from "node:fs";
+import { readJsonSafe, writeJsonAtomicSafe, readJsonLinesSafe } from "./safe-fs.js";
+import { rotateJsonlIfNeeded } from "./housekeeping.js";
 import path from "node:path";
 import { detectPlugins } from "./plugins/registry.js";
 
@@ -11,11 +13,17 @@ export function openStudioStore(dataDir) {
   mkdirSync(path.join(dataDir, "tools"), { recursive: true });
 
   const p = (...x) => path.join(root, ...x);
-  const readJ = (rel, def) => {
-    const f = p(rel);
-    return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : def;
+  // Safe reads: a corrupt file falls back to its .bak copy, then to the default, instead of throwing a 500.
+  const readJ = (rel, def) => readJsonSafe(p(rel), def);
+  // Safe writes: temp file + fsync + rename, previous good copy kept as .bak, free-space guard.
+  const writeJ = (rel, v) => {
+    try {
+      writeJsonAtomicSafe(p(rel), v);
+    } catch (err) {
+      if (err && err.code === "low_space") { console.error("[studio-store] " + err.message); return; }
+      throw err;
+    }
   };
-  const writeJ = (rel, v) => writeFileSync(p(rel), JSON.stringify(v, null, 2));
 
   return {
     dir: dataDir,
@@ -245,13 +253,10 @@ export function openStudioStore(dataDir) {
     decisions() {
       const f = p("decisions.jsonl");
       if (!existsSync(f)) return [];
-      return readFileSync(f, "utf8")
-        .trim()
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line));
+      return readJsonLinesSafe(f);
     },
     logDecision(entry) {
+      rotateJsonlIfNeeded(p("decisions.jsonl"));
       appendFileSync(p("decisions.jsonl"), JSON.stringify({ at: new Date().toISOString(), ...entry }) + "\n");
     },
     projects() {
@@ -292,7 +297,8 @@ export function openStudioStore(dataDir) {
       return readdirSync(qDir)
         .filter((f) => f.endsWith(".json"))
         .sort()
-        .map((f) => JSON.parse(readFileSync(path.join(qDir, f), "utf8")));
+        .map((f) => readJsonSafe(path.join(qDir, f), null))
+        .filter(Boolean);
     },
     studioSnapshot(mindMeta = {}) {
       const pieces = this.pieces();
@@ -305,7 +311,7 @@ export function openStudioStore(dataDir) {
       const featId = this.featuredId();
       const featured = enriched.find((x) => x.id === featId) || enriched[0] || null;
       const toolsFile = path.join(dataDir, "tools", "registry.json");
-      const tools = existsSync(toolsFile) ? JSON.parse(readFileSync(toolsFile, "utf8")) : [];
+      const tools = readJsonSafe(toolsFile, []);
       return {
         world: this.world(),
         journal: this.journal(),

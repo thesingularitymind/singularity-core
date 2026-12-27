@@ -25,6 +25,9 @@ import { getCoinRunway } from "./coin-runway.js";
 import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
 import { readOnchainAnchors, readChainHead, isSolanaAnchorLiveEnabled } from "./anchor.js";
 import { computeNextWakeDelay, readNextWakeRequest, clearNextWakeRequest, pacingModeForBalance } from "./wake-pacing.js";
+import { createGithubStorage, pieceOffloadRecord } from "./github-storage.js";
+import { runHousekeeping } from "./housekeeping.js";
+import { setLowSpaceCleanup } from "./safe-fs.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -382,6 +385,42 @@ function listArtifacts() {
   return out;
 }
 
+
+// ---------- GitHub offload fallback ----------
+// When a file or piece payload was offloaded to the creations repo and is no longer on /data,
+// fetch it server-side from GitHub and serve it on the same route with the same headers.
+const creationsStorage = createGithubStorage({ dataDir: DATA_DIR, log: (msg) => console.log("[github-storage] " + msg) });
+const remoteCache = new Map();
+async function remoteBytes(key) {
+  if (!creationsStorage.readable && !creationsStorage.enabled) return null;
+  const hit = remoteCache.get(key);
+  if (hit && Date.now() - hit.at < 5 * 60 * 1000) return hit.val;
+  let val = null;
+  try { val = await creationsStorage.fetchByKey(key); } catch { val = null; }
+  if (val && val.buf.length < 2 * 1024 * 1024) {
+    remoteCache.set(key, { at: Date.now(), val });
+    if (remoteCache.size > 40) remoteCache.delete(remoteCache.keys().next().value);
+  }
+  return val;
+}
+function sendBuffer(res, buf, extra = {}, method = "GET") {
+  res.writeHead(200, { ...BASE_HEADERS, "content-length": buf.length, ...extra });
+  res.end(method === "HEAD" ? undefined : buf);
+}
+async function hydrateOffloadedPiece(piece) {
+  if (!piece) return piece;
+  const rec = pieceOffloadRecord(DATA_DIR, piece.id);
+  if (!rec) return piece;
+  const out = { ...piece };
+  for (const [field, info] of Object.entries(rec)) {
+    if (out[field]) continue;
+    const got = await remoteBytes(info.key);
+    if (!got) continue;
+    out[field] = info.dataUriMime ? "data:" + info.dataUriMime + ";base64," + got.buf.toString("base64") : got.buf.toString("utf8");
+  }
+  return out;
+}
+
 const SKIP_PROJECT_DIRS = new Set(["node_modules", "__pycache__", ".git", ".cache", "venv", ".venv"]);
 const BLOCKED_PROJECT_FILE = /(?:^|\/)(?:\.env|.*(?:secret|token|private[_-]?key|credentials).*\.(?:json|txt|env|pem|key))$/i;
 
@@ -439,6 +478,22 @@ function listProjectFiles() {
 mkdirSync(DATA_DIR, { recursive: true });
 const studio = openStudioStore(DATA_DIR);
 const store = openStore(DATA_DIR);
+
+// Housekeeping: rotate big logs and clear rebuildable leftovers at startup and every 6 hours.
+setLowSpaceCleanup((dir) => { try { runHousekeeping(DATA_DIR); } catch {} });
+function safeHousekeeping(reason) {
+  try {
+    const r = runHousekeeping(DATA_DIR, {
+      archiveRotated: creationsStorage.enabled ? (f) => creationsStorage.archiveRotatedLog(f) : null,
+    });
+    if (r.rotated.length || r.removed.length) console.log("[housekeeping] " + reason + ": rotated " + r.rotated.length + ", removed " + r.removed.length + " leftovers, freed " + r.freedBytes + " bytes");
+  } catch (err) {
+    console.error("[housekeeping] failed", String(err?.message || err));
+  }
+}
+safeHousekeeping("startup");
+setInterval(() => safeHousekeeping("periodic"), 6 * 60 * 60 * 1000).unref();
+
 
 // ---------- slim studio feed ----------
 // The studio list used to inline every piece's full HTML / base64 image and repeat the whole
@@ -736,6 +791,23 @@ const server = http.createServer(async (req, res) => {
       if (!parts.length || parts.some((seg) => seg.startsWith(".") || SKIP_PROJECT_DIRS.has(seg))) return notFound();
       const base = path.resolve(DATA_DIR, "studio", "projects");
       let full = safeJoin(base, parts.join("/"));
+      if (full && !existsSync(full)) {
+        const relKey = parts.join("/");
+        let remote = await remoteBytes("projects/" + relKey);
+        let remoteName = relKey;
+        if (!remote) { remote = await remoteBytes("projects/" + relKey + "/index.html"); remoteName = relKey + "/index.html"; }
+        if (remote) {
+          const ext = path.extname(remoteName).slice(1).toLowerCase();
+          const isHtml = ext === "html" || ext === "htm";
+          const remoteHeaders = {
+            ...cors,
+            "content-type": isHtml ? "text/html; charset=utf-8" : (TYPES[ext] || "application/octet-stream"),
+            "cache-control": "no-cache",
+          };
+          if (isHtml) remoteHeaders["content-security-policy"] = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https:; worker-src 'self' blob:; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app";
+          return sendBuffer(res, remote.buf, remoteHeaders, m);
+        }
+      }
       if (!full || !existsSync(full)) return notFound();
       if (statSync(full).isDirectory()) {
         full = path.join(full, "index.html");
@@ -773,6 +845,21 @@ const server = http.createServer(async (req, res) => {
       if (parts.some((seg) => seg.startsWith(".") || SKIP_PROJECT_DIRS.has(seg))) return notFound();
       const base = path.resolve(DATA_DIR, "studio", "projects");
       const full = safeJoin(base, rel);
+      if (full && (!existsSync(full) || !statSync(full).isFile())) {
+        const remote = await remoteBytes("projects/" + rel);
+        if (remote) {
+          const ext = path.extname(rel).slice(1).toLowerCase();
+          const isHtml = ext === "html" || ext === "htm";
+          return sendBuffer(res, remote.buf, {
+            ...cors,
+            "content-type": isHtml ? "text/html; charset=utf-8" : (TYPES[ext] || "text/plain; charset=utf-8"),
+            "content-security-policy": isHtml
+              ? "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; font-src data:; sandbox allow-scripts; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app"
+              : "default-src 'none'; sandbox; frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app",
+            "cache-control": "no-cache",
+          }, m);
+        }
+      }
       if (!full || !existsSync(full) || !statSync(full).isFile()) return notFound();
       const ext = path.extname(full).slice(1).toLowerCase();
       const isHtml = ext === "html" || ext === "htm";
@@ -788,7 +875,7 @@ const server = http.createServer(async (req, res) => {
 
     const pieceMatch = p.match(/^\/api\/mind\/studio\/pieces\/([A-Za-z0-9_.-]+)$/);
     if (pieceMatch && (m === "GET" || m === "HEAD")) {
-      const piece = studio.getPiece(pieceMatch[1]);
+      const piece = await hydrateOffloadedPiece(studio.getPiece(pieceMatch[1]));
       if (!piece) return notFound();
       const frameCsp = "frame-ancestors 'self' https://singularityonsol.com https://www.singularityonsol.com https://singularity-site-production.up.railway.app";
       if (piece.html) {
@@ -829,6 +916,13 @@ const server = http.createServer(async (req, res) => {
     if (artMatch && (m === "GET" || m === "HEAD")) {
       const base = path.resolve(DATA_DIR, "studio", "artifacts");
       const full = safeJoin(base, artMatch[1]);
+      if (full && (!existsSync(full) || !statSync(full).isFile()) && !path.basename(full).startsWith(".")) {
+        const remote = await remoteBytes("artifacts/" + decodeURIComponent(artMatch[1]));
+        if (remote) {
+          const ext = path.extname(artMatch[1]).slice(1).toLowerCase();
+          return sendBuffer(res, remote.buf, { ...cors, "content-type": TYPES[ext] || "application/octet-stream", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=60" }, m);
+        }
+      }
       if (!full || !existsSync(full) || !statSync(full).isFile() || path.basename(full).startsWith(".")) return notFound();
       const ext = path.extname(full).slice(1).toLowerCase();
       const isHtml = ext === "html" || ext === "htm";
@@ -845,7 +939,12 @@ const server = http.createServer(async (req, res) => {
     const prevMatch = p.match(/^\/api\/mind\/studio\/preview\/([A-Za-z0-9_.-]+\.(png|jpg|webp|gif))$/);
     if (prevMatch && (m === "GET" || m === "HEAD")) {
       const f = studio.path("previews", prevMatch[1]);
-      if (!existsSync(f)) return notFound();
+      if (!existsSync(f)) {
+        const remote = await remoteBytes("previews/" + prevMatch[1]);
+        if (!remote) return notFound();
+        const ext = path.extname(prevMatch[1]).slice(1).toLowerCase();
+        return sendBuffer(res, remote.buf, { ...cors, "content-type": TYPES[ext] || remote.contentType || "application/octet-stream", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=60" }, m);
+      }
       return sendFile(res, f, { ...cors, "content-security-policy": "default-src 'none'; sandbox", "cache-control": "public, max-age=60" }, m);
     }
 

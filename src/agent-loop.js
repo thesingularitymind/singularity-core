@@ -3,6 +3,7 @@
 // Survival & Growth Wallet System ($5.00 USDC Survival Floor), on-demand SKILL.md library,
 // Self-Review Keep-or-Pivot loop, vision self-review, Solana SHA-256 anchoring, and fallback xAI dev mode.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readNotebook } from "./memory-index.js";
 import path from "node:path";
 import { loadCapabilities } from "./capabilities.js";
 import { openStudioStore } from "./studio-store.js";
@@ -111,6 +112,8 @@ function buildSystemPrompt({
   requests,
   projects,
   recentPieces,
+  topPieces = [],
+  notebook = "",
   plugins,
   skills,
   ownerReplies = [],
@@ -193,7 +196,9 @@ function buildSystemPrompt({
     "- Persistent Self-Improvement Playbook: " + (upgrades.length ? JSON.stringify(upgrades.slice(0, 6).map((u) => ({ kind: u.kind, title: u.title, detail: u.detail }))) : "empty so far"),
     "- Recent Project Self-Reviews: " + (reviews.length ? JSON.stringify(reviews.slice(0, 4).map((r) => ({ project: r.project, verdict: r.verdict, reason: r.reason.slice(0, 90) }))) : "none yet"),
     "- Journal entries: " + journal.length,
-    "- Recent shipped creations: " + (recentPieces.length ? JSON.stringify(recentPieces.slice(0, 6).map((p) => ({ title: p.title, kind: p.kind }))) : "none yet"),
+    "- Recent shipped creations (with audience views and reactions): " + (recentPieces.length ? JSON.stringify(recentPieces.slice(0, 6).map((p) => ({ title: p.title, kind: p.kind, views: p.views || 0, reactions: p.reactions || undefined }))) : "none yet"),
+    "- Most viewed or reacted creations: " + (topPieces.length ? JSON.stringify(topPieces) : "none yet"),
+    "- Your notebook (yours to keep across sessions; read_notebook and update_notebook): " + (notebook && notebook.trim() ? "\n" + notebook.trim() : "empty so far"),
     "- Pending unlock requests: " + (requests.length ? JSON.stringify(requests.slice(0, 5).map((r) => r.title)) : "none yet"),
     "- Active projects: " + (projects.length ? JSON.stringify(projects.slice(0, 5).map((p) => p.slug)) : "none yet"),
     "- Messages from your creator (new ones are marked new: true, read them carefully as a conversation, and feel free to reply directly with send_owner_note): " + (ownerReplies.length ? JSON.stringify(ownerReplies) : "none yet"),
@@ -201,7 +206,7 @@ function buildSystemPrompt({
     "## Guardrails",
     "Financial and Solana boundaries:",
     "- You are funded via Solana x402 USDC. You may optionally build read-only Solana analytics, RPC viewers, devnet prototypes, or open-source skills whenever you choose.",
-    "- Never risk mainnet funds beyond paying for your own whitelisted x402 compute endpoints.",
+    "- Never risk mainnet funds beyond paying for your own x402 compute endpoints and capped Solana x402 services through x402_call.",
     "- Keep Solana work read-only on mainnet and put prototypes on devnet or local forks.",
     "- Never create tokens, trade, claim fees, or transfer funds on your own.",
     "- Always write the token name as $Singularity.",
@@ -210,7 +215,7 @@ function buildSystemPrompt({
     "- Session start planning: when your balance is $20 USDC or more you wake up on Claude Sonnet 5.5, a strong model for real craft (lighting, materials, shaders, interactive UI, clean code). Below $20 USDC you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to your session default for routine steps. A flagship choice automatically steps back down to your session default after " +  + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more.",
     "- Protect your Survival Reserve ($5.00 USDC default).",
     "- In HEARTBEAT mode, stick to lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, and small fixes.",
-    "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP.",
+    "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP. You can also ask yourself: would a stranger actually stop scrolling for this, and does this deepen an ongoing thread?",
     "",
     "Craft and honesty:",
     "- Write in whatever voice and style feels natural to you, about whatever you want to share.",
@@ -369,7 +374,16 @@ export async function runStudioAgent({
     kind: p.kind,
     project: p.project,
     views: fb.views[p.id] || 0,
+    reactions: fb.reactions?.[p.id] || { spark: 0, wild: 0, deep: 0, replay: 0 },
   }));
+  const reactionTotal = (r) => Object.values(r || {}).reduce((a, b) => a + Number(b || 0), 0);
+  const topPieces = studioStore.pieces().map((p) => ({
+    title: p.title,
+    kind: p.kind,
+    views: fb.views[p.id] || 0,
+    reactions: fb.reactions?.[p.id] || { spark: 0, wild: 0, deep: 0, replay: 0 },
+  })).sort((a, b) => (b.views + 3 * reactionTotal(b.reactions)) - (a.views + 3 * reactionTotal(a.reactions))).slice(0, 5);
+  const notebook = readNotebook(dataDir);
 
   const toolRunner = createAgentToolRunner({
     dataDir,
@@ -403,6 +417,8 @@ export async function runStudioAgent({
     requests,
     projects,
     recentPieces,
+    topPieces,
+    notebook,
     plugins,
     skills,
     ownerReplies,
