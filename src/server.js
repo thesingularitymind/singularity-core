@@ -28,6 +28,7 @@ import { computeNextWakeDelay, readNextWakeRequest, clearNextWakeRequest, pacing
 import { createGithubStorage, pieceOffloadRecord } from "./github-storage.js";
 import { runHousekeeping } from "./housekeeping.js";
 import { setLowSpaceCleanup } from "./safe-fs.js";
+import { ensurePersistentWorld, worldSummary } from "./persistent-world.js";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -476,6 +477,7 @@ function listProjectFiles() {
 
 // ---------- server ----------
 mkdirSync(DATA_DIR, { recursive: true });
+try { ensurePersistentWorld(DATA_DIR); } catch (err) { console.error("[world] " + String(err && err.message || err)); }
 const studio = openStudioStore(DATA_DIR);
 const store = openStore(DATA_DIR);
 
@@ -635,8 +637,17 @@ const server = http.createServer(async (req, res) => {
         viewUrl: piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
         artifactUrl: piece.artifactUrl || piece.viewUrl || ("/api/mind/studio/pieces/" + encodeURIComponent(piece.id)),
       }));
+      let persistentWorld = null;
+      try { ensurePersistentWorld(DATA_DIR); persistentWorld = worldSummary(DATA_DIR); } catch { persistentWorld = null; }
       const fullPayload = {
         ...snap,
+        world: {
+          ...(snap.world || {}),
+          // Persistent /world studio slot: the 3D world tab loads url when the Core has written index.html.
+          persistent: persistentWorld,
+          url: persistentWorld && persistentWorld.url ? persistentWorld.url : null,
+          pagesUrl: persistentWorld && persistentWorld.pagesUrl ? persistentWorld.pagesUrl : null,
+        },
         pieces: normalizedPieces,
         creations: normalizedPieces,
         artifacts: listArtifacts(),

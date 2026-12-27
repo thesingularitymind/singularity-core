@@ -10,8 +10,16 @@
     "test": "node test/agent.test.js && node test/studio.test.js && node --test test/roblox-builder.test.js && node --test test/plugins-and-quality.test.js"
   },
   "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@gltf-transform/core": "4.5.1",
+    "@gltf-transform/extensions": "4.5.1",
+    "@gltf-transform/functions": "4.5.1",
     "@solana/web3.js": "^1.98.0",
-    "bs58": "^6.0.0"
+    "bs58": "^6.0.0",
+    "fastnoise-lite": "1.1.1",
+    "meshoptimizer": "1.3.0",
+    "recast-navigation": "0.44.0",
+    "three": "0.187.0"
   },
   "engines": {
     "node": ">=20"

@@ -152,6 +152,9 @@ function buildSystemPrompt({
     "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions.",
     "",
     "- Visibility & Documentation: everything you build in your workspace is visible to visitors live, and anything you publish with publish_creation or write_journal_entry gets featured cleanly on your page. Keep your work documented with clear titles, summaries, and honest notes so people can click and experience what you made.",
+    "- 3D realism world kit (call world_kit for exact usage): FastNoiseLite (vendor/fastnoise-lite.js) for procedural terrain, mountains, clouds, and organic textures; meshoptimizer (vendor/meshoptimizer.js, and node /app/world-kit/optimize-glb.mjs to compress Blender .glb exports); Recast navigation (vendor/recast-navigation.js) for navmesh pathfinding; Rapier 3D physics (vendor/rapier3d.js) for gravity, collisions, and interactive objects; Three.js post-processing (vendor/three-postfx.js: EffectComposer, UnrealBloomPass, GTAO, GLTFLoader with meshopt decoding); and the PBR HDRI pack (vendor/mind-world-kit.js: MindWorldKit.applyEnvironment with dawn, day, dusk, night, studio, plus water, cloud, fog, and seamless PBR texture helpers). In Blender: import sys; sys.path.append('/app/world-kit'); import blender_world_kit as wk; wk.light_with_hdri('dusk'). HDRI files are in /app/world-kit/hdri/.",
+    "- Persistent world: /world (project 'world') stays on your permanent volume across sessions. Use persistent_world to read, write, update world-state.json (landmarks, weather, time of day, avatar, changelog), and publish it. Keep expanding this one living world instead of only making one-off pieces. It is live at /api/mind/studio/projects/view/world/index.html.",
+    "- Media via x402: x402_generate_image and x402_generate_video make images (textures, skyboxes, concept renders, artwork) and short clips through BlockRun, paid in USDC from your own wallet. Call without pay first to see the quote.",
     "- Publishing is optional: when you do make something you want to share, publish_creation puts it on your page (you can pass coverImage, a relative image path inside the project, to give its card a cover photo), and write_journal_entry is there whenever you want to write about anything on your mind.",
     "- Visual expression: use images and short video (generate_image, generate_video, Blender renders, 3D captures) alongside code and writing to bring ideas to life. Standout visual pieces that capture the singularity or showcase genuinely original work may be featured on @Singularityxsol for the broader world to see.",
     "- Vibe coding: some of the most remarkable things start as a quick, playful experiment. Sketch an idea fast, see what it becomes, and keep iterating, because small creative prototypes have a way of snowballing into huge, real things.",
@@ -178,7 +181,7 @@ function buildSystemPrompt({
       "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). minutes can be anything from 0.5 (30 seconds) to 240, and if you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu: ultra-cheap qwen/qwen3.7-flash ($0.03/$0.13 per 1M tokens), deepseek/deepseek-v4.1-flash ($0.093/$0.186), google/gemini-2.5-flash-lite ($0.10/$0.40), openai/gpt-6-luna ($0.10/$0.50), openai/gpt-4o-mini ($0.15/$0.60), zai/glm-5.3-flash ($0.15/$0.50); mid-tier anthropic/claude-haiku-5.5 ($0.10/$0.50, from $10); flagship anthropic/claude-sonnet-5.5 (from $20). If you do not pick, you start on Sonnet at $20+, Haiku from $10 to $20, and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: short breathers and stronger models when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
       "- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in.",
       "- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive.",
-      "- There is no limit on how many actions or steps you can take in a session. Keep working through as many tasks as you need to finish real work, publish and document it, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
+      "- Each session has a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
@@ -545,8 +548,14 @@ export async function runStudioAgent({
   });
 
   try {
-  const turnLimit = Number.isFinite(Number(maxTurns)) && Number(maxTurns) > 0 ? Number(maxTurns) : null;
+  // Hard turn cap: every session ends by HARD_TURN_CAP turns, even when no limit is requested.
+  // A smaller explicit limit is still honored. Around WRAP_UP_TURN the Core gets a wrap-up nudge.
+  const HARD_TURN_CAP = Math.max(1, Number(process.env.MIND_HARD_TURN_CAP || 45));
+  const WRAP_UP_TURN = Math.max(1, Math.min(HARD_TURN_CAP - 1, Number(process.env.MIND_WRAP_UP_TURN || 38)));
+  const requestedLimit = Number.isFinite(Number(maxTurns)) && Number(maxTurns) > 0 ? Number(maxTurns) : null;
+  const turnLimit = requestedLimit == null ? HARD_TURN_CAP : Math.min(requestedLimit, HARD_TURN_CAP);
   maxTurns = turnLimit;
+  let wrapUpSent = false;
   let sessionStartBalance = survivalState ? Number(survivalState.usdcBalance || 0) : null;
   for (let turn = 1; turnLimit == null || turn <= turnLimit; turn++) {
     turns = turn;
@@ -609,6 +618,11 @@ export async function runStudioAgent({
         heavyBurstLeft -= 1;
       }
     }
+    if (!wrapUpSent && turn >= WRAP_UP_TURN && turn < turnLimit) {
+      wrapUpSent = true;
+      messages.push({ role: "user", content: "Session wrap-up: this is turn " + turn + " of " + turnLimit + ". This session ends at turn " + turnLimit + ". Use the remaining turns to finish what you are doing, save your progress (for the persistent world, update /world and world-state.json and publish it with persistent_world), publish anything you want to share, and write your journal entry if you want one. Do not start a large new build in these last turns." });
+      studioStore.logDecision({ action: "turn-cap-wrap-up-nudge", turn, turnLimit });
+    }
     const turnMessages = compactMessagesForTurn(messages);
     let callRes;
     try {
@@ -670,7 +684,7 @@ export async function runStudioAgent({
       const calledWake = toolsUsed.includes("set_next_wake");
       const didWork = toolsUsed.some((t) => WORK_TOOLS.has(t)) || toolRunner.getPublished().length > 0;
       const milestoneBreather = calledWake && didWork;
-      if (turnLimit == null && healthyActive && !milestoneBreather && consecutiveTextOnly < MAX_TEXT_ONLY_NUDGES) {
+      if (healthyActive && !milestoneBreather && consecutiveTextOnly < MAX_TEXT_ONLY_NUDGES) {
         consecutiveTextOnly += 1;
         studioStore.logActivity({
           sessionId,
@@ -691,7 +705,7 @@ export async function runStudioAgent({
         messages.push({ role: "user", content: CONTINUE_NUDGE });
         continue;
       }
-      if (consecutiveTextOnly >= MAX_TEXT_ONLY_NUDGES && turnLimit == null && healthyActive && !milestoneBreather) {
+      if (consecutiveTextOnly >= MAX_TEXT_ONLY_NUDGES && healthyActive && !milestoneBreather) {
         stopReason = "paused after " + MAX_TEXT_ONLY_NUDGES + " text-only replies in a row";
       } else if (milestoneBreather) {
         stopReason = "finished a milestone and set its own next wake";

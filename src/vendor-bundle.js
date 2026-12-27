@@ -11,6 +11,13 @@ export const ALLOWED_VENDORS = new Set([
   "mind-noise.js",
   "mind-audio.js",
   "mind-hud.js",
+  // 3D realism world kit
+  "fastnoise-lite.js",
+  "meshoptimizer.js",
+  "recast-navigation.js",
+  "rapier3d.js",
+  "three-postfx.js",
+  "mind-world-kit.js",
 ]);
 
 const MIME_MAP = {

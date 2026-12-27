@@ -22,6 +22,9 @@ import { x402Discover, x402Call } from "./x402-universal.js";
 import { browseWeb } from "./browse-web.js";
 import { liveFeeds, LIVE_FEED_SOURCES } from "./live-feeds.js";
 import { recall, readNotebook, updateNotebook } from "./memory-index.js";
+import { ensurePersistentWorld, listWorldFiles, readWorldFile, writeWorldFile, updateWorldState, worldSummary, publishWorld, readWorldState } from "./persistent-world.js";
+import { generateMedia, listMediaModels, imageRequestBody, videoRequestBody, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from "./x402-media.js";
+import { mirrorPublishedPiece, ensurePublishCover } from "./publish-mirror.js";
 
 const BLOCKED_CMD_PATTERNS = [
   /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
@@ -878,6 +881,75 @@ export const TOOL_DEFINITIONS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "persistent_world",
+      description: "Your persistent /world studio slot on the permanent volume. It survives across sessions so you can keep expanding one living 3D world. action 'status' shows files and world-state.json (landmarks, weather, timeOfDay, avatar, changelog). 'list' lists files. 'read' reads a file. 'write' writes a text file (index.html, scripts, world-state.json). 'update_state' updates world-state.json fields. 'publish' mirrors /world to GitHub Pages. Live URL: /api/mind/studio/projects/view/world/index.html. You can also use project 'world' with list_workspace, read_file, write_file, run_command, and blender_run.",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["status", "list", "read", "write", "update_state", "publish"] },
+          path: { type: "string", description: "File path inside /world, e.g. 'index.html' or 'assets/scene.js'." },
+          content: { type: "string", description: "Full file content for write." },
+          state: { type: "object", description: "For update_state: { name?, weather?, timeOfDay?, avatar?, landmarks?, landmark?: { id, name, ... } }." },
+          note: { type: "string", description: "Optional changelog note for update_state or publish." },
+        },
+        required: ["action"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "world_kit",
+      description: "List the bundled 3D realism world kit: FastNoiseLite, meshoptimizer (+ optimize-glb.mjs for Blender .glb), Recast navigation, Rapier 3D physics, Three.js post-processing, and the PBR HDRI environment pack (dawn, day, dusk, night, studio) with shader and seamless PBR texture helpers. Returns script tags, Node imports, and Blender helper usage.",
+      parameters: { type: "object", properties: {} },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "x402_generate_image",
+      description: "Generate an image (PBR texture, skybox, concept render, artwork) with Grok Imagine through BlockRun x402, paid in Solana USDC from your own wallet. Default model xai/grok-imagine-image ($0.02, 1024x1024). aspect_ratio '16:9' or '9:16' uses Seedream 5 Pro wide/tall sizes ($0.045). action 'models' lists image models and prices. Without pay: true it only returns the live quote. Saves the image into the project's assets/ folder (project 'world' is your persistent world).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["generate", "models"] },
+          project: { type: "string", description: "Project slug folder (default 'world')." },
+          filename: { type: "string", description: "Output filename inside assets/, e.g. 'stone-albedo.png'." },
+          prompt: { type: "string", description: "Detailed visual prompt." },
+          model: { type: "string", description: "Optional BlockRun image model id, e.g. 'xai/grok-imagine-image-pro' or 'google/nano-banana-pro'." },
+          size: { type: "string", description: "Optional size supported by the chosen model, e.g. '1024x1024'." },
+          aspect_ratio: { type: "string", description: "Optional '16:9' or '9:16'." },
+          pay: { type: "boolean", description: "Set true to pay the quote and generate. Omit to only see the quote." },
+          maxUsdc: { type: "number", description: "Optional per-call cap in USDC." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "x402_generate_video",
+      description: "Generate a short video clip with Grok Imagine Video through BlockRun x402, paid in Solana USDC from your own wallet. Default model xai/grok-imagine-video ($0.05/sec at 480p, 1-15s; a 4s clip quoted $0.201). action 'models' lists video models and prices. Without pay: true it only returns the live quote. Saves the .mp4 into the project's assets/ folder (project 'world' is your persistent world).",
+      parameters: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["generate", "models"] },
+          project: { type: "string", description: "Project slug folder (default 'world')." },
+          filename: { type: "string", description: "Output filename inside assets/, e.g. 'flythrough.mp4'." },
+          prompt: { type: "string", description: "Detailed motion prompt." },
+          model: { type: "string", description: "Optional BlockRun video model id." },
+          duration: { type: "number", description: "Clip length in seconds (1-15, default model default)." },
+          aspect_ratio: { type: "string", description: "Optional aspect ratio, e.g. '16:9'." },
+          image_url: { type: "string", description: "Optional https image URL to animate (image-to-video)." },
+          pay: { type: "boolean", description: "Set true to pay the quote and generate. Omit to only see the quote." },
+          maxUsdc: { type: "number", description: "Optional per-call cap in USDC." },
+        },
+      },
+    },
+  },
 ];
 
 const LIGHT_BLOCKED_TOOLS = new Set(["generate_image", "generate_video", "generate_3d_model", "generate_skybox", "build_roblox_game", "blender_run"]);
@@ -899,6 +971,7 @@ export function createAgentToolRunner({
 }) {
   const projectsRoot = path.join(dataDir, "studio", "projects");
   mkdirSync(projectsRoot, { recursive: true });
+  try { ensurePersistentWorld(dataDir); } catch {}
   const inspected = new Map(); // project -> { screenshotPath, ok, visionCritique }
   const published = [];
 
@@ -1374,6 +1447,10 @@ export function createAgentToolRunner({
           }
         }
 
+        // Cover check: every published piece needs a real, non-blank cover/preview image.
+        const coverCheck = await ensurePublishCover({ piece, projDir, coverRel, studioStore, renderHtml: renderHtmlInHeadlessChrome });
+        if (!coverCheck.ok) return { ok: false, published: false, error: coverCheck.error };
+
         // Compute deterministic SHA-256 content hash & live Solana Mainnet Memo proof
         const anchor = await anchorCreationProof(piece, { live: true, kind: "creation", dataDir });
         piece.sha256 = anchor.sha256;
@@ -1422,9 +1499,18 @@ export function createAgentToolRunner({
         studioStore.saveProjects(allProjects.slice(0, 20));
 
         published.push(piece);
+        // Automatic GitHub offload: mirror every published piece to the creations repo right away.
+        let githubMirror = null;
+        try {
+          githubMirror = await mirrorPublishedPiece({ dataDir, piece, projDir, studioStore });
+        } catch (err) {
+          githubMirror = { ok: false, error: String(err && err.message || err) };
+        }
         return {
           ok: true,
           published: true,
+          cover: coverCheck.cover,
+          github: githubMirror,
           id,
           title: piece.title,
           kind: piece.kind,
@@ -2111,6 +2197,65 @@ export function createAgentToolRunner({
           });
         }
         return res;
+      }
+
+      if (name === "persistent_world") {
+        ensurePersistentWorld(dataDir);
+        const action = args.action || "status";
+        if (action === "list") return { ok: true, files: listWorldFiles(dataDir), world: worldSummary(dataDir) };
+        if (action === "read") return readWorldFile(dataDir, args.path);
+        if (action === "write") return writeWorldFile(dataDir, args.path, args.content);
+        if (action === "update_state") return { ok: true, state: updateWorldState(dataDir, args.state || {}, args.note || null), world: worldSummary(dataDir) };
+        if (action === "publish") return await publishWorld(dataDir, { message: args.note || "Update persistent world" });
+        return { ok: true, world: worldSummary(dataDir), state: readWorldState(dataDir), files: listWorldFiles(dataDir) };
+      }
+
+      if (name === "world_kit") {
+        return {
+          ok: true,
+          browserScriptTags: [
+            "<script src=\"./vendor/three.min.js\"></script>",
+            "<script src=\"./vendor/fastnoise-lite.js\"></script>",
+            "<script src=\"./vendor/meshoptimizer.js\"></script>",
+            "<script src=\"./vendor/recast-navigation.js\"></script>",
+            "<script src=\"./vendor/rapier3d.js\"></script>",
+            "<script src=\"./vendor/three-postfx.js\"></script>",
+            "<script src=\"./vendor/mind-world-kit.js\"></script>",
+          ],
+          globals: {
+            FastNoiseLite: "FastNoiseLite.default || FastNoiseLite; new FNL(); noise.GetNoise(x, y)",
+            Meshopt: "await Meshopt.MeshoptEncoder.ready; Meshopt.MeshoptDecoder, Meshopt.MeshoptSimplifier",
+            RecastNavigation: "await RecastNavigation.init(); RecastNavigation.generators builds navmeshes",
+            RAPIER: "const R = RAPIER.default || RAPIER; await R.init(); new R.World({ x: 0, y: -9.81, z: 0 })",
+            THREE_POSTFX: "EffectComposer, RenderPass, UnrealBloomPass, OutputPass, GTAOPass, SSAOPass, RGBELoader, GLTFLoader, OrbitControls, Sky, Water (needs THREE first)",
+            MindWorldKit: "applyEnvironment(renderer, scene, 'dawn'|'day'|'dusk'|'night'|'studio'), createSun, createComposer(renderer, scene, camera, { bloom, ao }), waterMaterial, cloudLayerMaterial, enableHeightFog, proceduralPbrTextures, terrainMaterial, hdriDataUrl",
+          },
+          nodeImports: ["fastnoise-lite", "meshoptimizer", "recast-navigation", "@dimforge/rapier3d-compat", "three"],
+          blender: "import sys; sys.path.append('/app/world-kit'); import blender_world_kit as wk; wk.light_with_hdri('dusk'); wk.setup_render(); wk.export_glb('assets/scene.glb')",
+          hdriFiles: ["/app/world-kit/hdri/dawn.hdr", "/app/world-kit/hdri/day.hdr", "/app/world-kit/hdri/dusk.hdr", "/app/world-kit/hdri/night.hdr", "/app/world-kit/hdri/studio.hdr"],
+          optimizeGlb: "node /app/world-kit/optimize-glb.mjs assets/scene.glb assets/scene.opt.glb [--simplify 0.5]  (meshoptimizer EXT_meshopt_compression; load with THREE_POSTFX.MeshoptDecoder)",
+          persistentWorld: worldSummary(dataDir),
+        };
+      }
+
+      if (name === "x402_generate_image" || name === "x402_generate_video") {
+        const kind = name === "x402_generate_video" ? "video" : "image";
+        if (args.action === "models") return await listMediaModels(kind, { fetchImpl });
+        const body = kind === "video" ? videoRequestBody(args) : imageRequestBody(args);
+        if (!body.prompt) return { ok: false, error: "prompt is required" };
+        const gen = await generateMedia(dataDir, kind, body, { pay: args.pay === true, maxUsdc: args.maxUsdc ?? null, fetchImpl });
+        if (!gen.ok || !gen.paid) return { ...gen, model: body.model };
+        const projSlug = String(args.project || "world").replace(/[^a-z0-9_-]/gi, "") || "world";
+        if (projSlug === "world") ensurePersistentWorld(dataDir);
+        const fallback = kind === "video" ? "clip.mp4" : "image.png";
+        let safeFile = path.basename(String(args.filename || fallback)).replace(/[^A-Za-z0-9_.-]/g, "_");
+        if (kind === "video" && !/\.(mp4|webm)$/i.test(safeFile)) safeFile += ".mp4";
+        if (kind === "image" && !/\.(png|jpe?g|webp)$/i.test(safeFile)) safeFile += ".png";
+        const outPath = safeProjectPath(projectsRoot, path.join(projSlug, "assets", safeFile));
+        mkdirSync(path.dirname(outPath), { recursive: true });
+        writeFileSync(outPath, gen.buffer);
+        studioStore.logActivity({ action: "Generated " + kind + " with " + body.model + " via BlockRun x402 (" + gen.paidUsdc + " USDC)", tool: name, plugin: "BlockRun x402", status: "done" });
+        return { ok: true, paid: true, paidUsdc: gen.paidUsdc, model: body.model, project: projSlug, path: projSlug + "/assets/" + safeFile, bytes: gen.buffer.length, contentType: gen.contentType, sourceUrl: gen.sourceUrl };
       }
 
       return { ok: false, error: `Unknown tool: ${name}` };

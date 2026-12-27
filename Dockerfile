@@ -68,10 +68,12 @@ COPY lib ./lib
 COPY src ./src
 COPY vendor ./vendor
 COPY skills ./skills
+COPY world-kit ./world-kit
 COPY site-patch ./site-patch
 
 # Persistent volume mount point on Railway
-RUN mkdir -p /data/studio/projects /data/studio/previews /data/studio/quarantine /data/articles
+RUN mkdir -p /data/studio/projects /data/studio/previews /data/studio/quarantine /data/articles /data/world
+ENV MIND_WORLD_KIT_DIR=/app/world-kit MIND_HDRI_DIR=/app/world-kit/hdri NODE_PATH=/app/node_modules
 
 # Default command runs the web + scheduler service (src/server.js). Manual studio session: node src/run-studio.js --data /data. Daily journal:
 #   node src/run.js --data /data --chain rpc --hydrate-site --publish
