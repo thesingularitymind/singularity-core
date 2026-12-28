@@ -10,7 +10,7 @@ import { ensureInitReaper, cleanupStrayProcesses, processSnapshot, killGroup } f
 // If Node is PID 1 (Railway start command "node src/server.js"), hand PID 1 to tini so orphaned
 // Chrome/Xvfb helper processes get reaped instead of piling up as zombies until fork fails.
 ensureInitReaper();
-import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync, renameSync } from "node:fs";
+import { existsSync, readFileSync, statSync, mkdirSync, readdirSync, writeFileSync, renameSync, realpathSync as fsRealpath } from "node:fs";
 import path from "node:path";
 import { openStudioStore } from "./studio-store.js";
 import { repairNoFetchStub } from "./vendor-bundle.js";
@@ -512,6 +512,79 @@ function listProjectFiles() {
   return out.slice(0, 200);
 }
 
+
+// ---------- latest live WIP visual ----------
+// inspect_creation saves its headless captures as hidden .inspect-desktop.png / .inspect-mobile.png
+// inside each project (and the persistent world). Those dotfiles are not listed in wipFiles and the
+// projects/view route refuses dot segments, so the website never saw work-in-progress captures.
+// This finds the newest capture, render, or WIP image and serves it from /api/mind/studio/wip-visual.
+const WIP_IMAGE_RE = /\.(png|jpe?g|webp)$/i;
+const WIP_SKIP_RE = /(test[_-]?pattern|debug|normal[_-]?map|roughness|albedo|metallic|ao[_-]?map|height[_-]?map|texture|vendor)/i;
+let latestWipCache = { at: 0, file: null, meta: null };
+function findLatestWipVisual() {
+  if (Date.now() - latestWipCache.at < 3000) return latestWipCache;
+  const roots = [];
+  const projectsRoot = path.join(DATA_DIR, "studio", "projects");
+  if (existsSync(projectsRoot)) roots.push({ dir: projectsRoot, prefix: "" });
+  const worldRoot = path.join(DATA_DIR, "world");
+  if (existsSync(worldRoot)) roots.push({ dir: worldRoot, prefix: "world" });
+  const seen = new Set();
+  let best = null;
+  const consider = (full, rel, st) => {
+    const name = path.basename(full);
+    if (!WIP_IMAGE_RE.test(name)) return;
+    const inspect = name.match(/^\.inspect-(desktop|mobile)\.png$/i);
+    if (name.startsWith(".") && !inspect) return;
+    if (!inspect && WIP_SKIP_RE.test(rel)) return;
+    if (st.size < 1500) return;
+    const project = rel.split("/")[0] || "studio";
+    const renderish = /(render|capture|shot|frame|preview|blender)/i.test(name);
+    const kind = inspect ? "capture" : (renderish ? "render" : "wip-image");
+    const label = inspect
+      ? "live WIP capture of " + project + " (" + inspect[1].toLowerCase() + ")"
+      : (renderish ? "render: " : "WIP image: ") + project + "/" + name;
+    const cand = { file: full, mtime: st.mtimeMs, meta: { label, kind, at: st.mtime.toISOString(), project, path: rel, bytes: st.size } };
+    // Prefer real captures/renders over plain asset images when they are within 10 minutes of each other.
+    const score = (c) => c.mtime + (c.meta.kind === "wip-image" ? 0 : 10 * 60 * 1000);
+    if (!best || score(cand) > score(best)) best = cand;
+  };
+  const walk = (dir, rel, depth) => {
+    if (depth > 5) return;
+    let entries;
+    try { entries = readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const ent of entries) {
+      const name = ent.name;
+      if (SKIP_PROJECT_DIRS.has(name)) continue;
+      const full = path.join(dir, name);
+      const r = rel ? rel + "/" + name : name;
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (st.isDirectory()) {
+        if (name.startsWith(".")) continue;
+        let real;
+        try { real = fsRealpath(full); } catch { real = full; }
+        if (seen.has(real)) continue;
+        seen.add(real);
+        walk(full, r, depth + 1);
+      } else if (st.isFile()) {
+        if (BLOCKED_PROJECT_FILE.test(r)) continue;
+        consider(full, r, st);
+      }
+    }
+  };
+  for (const root of roots) {
+    let real;
+    try { real = fsRealpath(root.dir); } catch { real = root.dir; }
+    if (seen.has(real)) continue;
+    seen.add(real);
+    walk(root.dir, root.prefix, 0);
+  }
+  latestWipCache = best
+    ? { at: Date.now(), file: best.file, meta: { url: "/api/mind/studio/wip-visual?t=" + Math.round(best.mtime), ...best.meta } }
+    : { at: Date.now(), file: null, meta: null };
+  return latestWipCache;
+}
+
 // ---------- server ----------
 mkdirSync(DATA_DIR, { recursive: true });
 try { ensurePersistentWorld(DATA_DIR); } catch (err) { console.error("[world] " + String(err && err.message || err)); }
@@ -689,6 +762,7 @@ const server = http.createServer(async (req, res) => {
         creations: normalizedPieces,
         artifacts: listArtifacts(),
         wipFiles,
+        latestWipVisual: (() => { try { return findLatestWipVisual().meta; } catch { return null; } })(),
         sessions: snap.sessions || [],
         budget: budgetSummary(),
         wallet: liveWallet || journalWallet(),
@@ -915,6 +989,14 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === "/api/mind/studio/feedback" && m === "GET") return sendJson({ feedback: studio.feedback() });
+
+    if (p === "/api/mind/studio/wip-visual" && (m === "GET" || m === "HEAD")) {
+      let hit = null;
+      try { hit = findLatestWipVisual(); } catch { hit = null; }
+      if (!hit || !hit.file || !existsSync(hit.file)) return notFound();
+      const ext = path.extname(hit.file).slice(1).toLowerCase();
+      return sendFile(res, hit.file, { ...cors, "content-type": TYPES[ext] || "image/png", "cache-control": "no-cache" }, m);
+    }
 
     if (p === "/api/mind/studio/projects" && (m === "GET" || m === "HEAD")) {
       const files = listProjectFiles();

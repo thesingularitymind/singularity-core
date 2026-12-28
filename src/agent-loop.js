@@ -18,6 +18,8 @@ import { pacingModeForBalance, PACING, HAIKU_MODEL, resolveSessionModel, takeNex
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import { compactMessagesForTurn } from "./context-compact.js";
 import { FAST_DEFAULT_MODEL, FAST_DEFAULT_LABEL, isHeavyModel, HEAVY_BURST_TURNS } from "./model-router.js";
+import { classifyTurn, stallNudgeText, STALL_NUDGE_AFTER, STALL_STOP_AFTER, STALL_ESCALATE_MODEL, STALL_ESCALATE_MAX_SPEND_USD } from "./stall-guard.js";
+// stall guard uses allowedNextModels imported above
 
 // Quality default: at $20 USDC or more the Core starts sessions on Claude Sonnet 5.5.
 export const QUALITY_DEFAULT_MODEL = "anthropic/claude-sonnet-5.5";
@@ -59,32 +61,83 @@ export function resolveBillingMode(env = process.env, explicitMode = null) {
   return "xai";
 }
 
-function describeActivity(fnName, fnArgs = {}) {
-  const base = (p, fallback) => {
-    const s = String(p || "").trim();
-    return s ? path.basename(s).slice(0, 48) : fallback;
+export function modelLabel(id) {
+  const s = String(id || "").split("/").pop();
+  const map = {
+    "claude-sonnet-5.5": "Sonnet 5.5", "claude-haiku-5.5": "Haiku 5.5", "claude-opus-5.5": "Opus 5.5", "claude-fable-5.1": "Fable 5.1",
   };
+  if (map[s]) return map[s];
+  return s.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function describeActivity(fnName, fnArgs = {}) {
+  const rel = (p, fallback, project) => {
+    let s = String(p || "").trim().replace(/^\.\//, "").replace(/^\/+/, "");
+    const proj = String(project || "").trim().replace(/^\/+|\/+$/g, "");
+    if (s && proj && !s.startsWith(proj + "/")) s = proj + "/" + s;
+    return s ? s.slice(0, 72) : fallback;
+  };
+  const base = (p, fallback) => rel(p, fallback);
   const clip = (s, n = 56) => String(s || "").replace(/[\u2013\u2014]/g, ",").trim().slice(0, n);
+  const proj = fnArgs.project;
   switch (fnName) {
-    case "write_file": return { action: "Edited " + base(fnArgs.path, "project file"), plugin: "Workspace" };
-    case "read_file": return { action: "Inspected " + base(fnArgs.path, "project file"), plugin: "Workspace" };
-    case "list_workspace": return { action: "Listed workspace files", plugin: "Workspace" };
-    case "run_command": return { action: "Ran command" + (fnArgs.project ? " in " + clip(fnArgs.project, 24) : "") + (fnArgs.command ? ": " + clip(fnArgs.command, 42) : ""), plugin: "Linux Runtime" };
-    case "generate_image": return { action: "Generated image " + base(fnArgs.filename, "image.png"), plugin: "Grok Image" };
-    case "generate_video": return { action: "Generated video " + base(fnArgs.filename, "clip.mp4"), plugin: "Grok Video" };
-    case "generate_3d_model": return { action: "Requested 3D model " + base(fnArgs.filename, "model.glb"), plugin: "3D Model" };
-    case "generate_skybox": return { action: "Requested 360 skybox " + base(fnArgs.filename, "skybox.png"), plugin: "Skybox 3D" };
+    case "write_file": return { action: "Edited " + rel(fnArgs.path, "a project file", proj), plugin: "Workspace" };
+    case "edit_file":
+    case "patch_file": return { action: "Edited " + rel(fnArgs.path, "a project file", proj), plugin: "Workspace" };
+    case "read_file": return { action: "Inspected " + rel(fnArgs.path, "a project file", proj), plugin: "Workspace" };
+    case "list_workspace": return { action: "Listed files in " + (fnArgs.subpath || fnArgs.project || fnArgs.path ? rel(fnArgs.subpath || fnArgs.path, "its workspace", proj) : "its workspace"), plugin: "Workspace" };
+    case "run_command": {
+      const cmd = String(fnArgs.command || "").replace(/\s+/g, " ").trim();
+      const where = proj ? String(proj) : "its workspace";
+      const fileMatch = cmd.match(/[\w./-]+\.(py|html|js|mjs|css|glsl|json|png|jpe?g|webp|md|txt|glb|gltf|sh)\b/);
+      const file = fileMatch ? rel(fileMatch[0], "", proj) : "";
+      const writes = /(^|[^0-9<>])>>?\s*[\w./-]+|\bsed\s+-i|\btee\b/.test(cmd.replace(/2>\s*\/dev\/null/g, ""));
+      let verb;
+      if (/\bblender\b/.test(cmd)) verb = "Rendered with Blender in " + where;
+      else if (writes) verb = "Edited " + (file || "files") + " with a shell command in " + where;
+      else if (/^(python3?|node|bun)\b/.test(cmd)) verb = "Ran " + (file || "a script") + " in " + where;
+      else if (/^(cp|mv|mkdir)\b/.test(cmd)) verb = "Organized files in " + where;
+      else if (/^ls\b/.test(cmd)) verb = "Listed files in " + where;
+      else if (/^(grep|rg|egrep)\b/.test(cmd)) verb = "Searched " + (file || "files") + " in " + where;
+      else if (/^(cat|head|tail|sed|wc|nl)\b/.test(cmd)) verb = "Inspected " + (file || "files") + " in " + where;
+      else if (/^find\b/.test(cmd)) verb = "Looked for files in " + where;
+      else verb = "Ran a command in " + where + (file ? " on " + file : "");
+      return { action: verb, plugin: "Linux Runtime" };
+    }
+    case "generate_image": return { action: "Generated image " + rel(fnArgs.filename, "image.png", proj ? proj + "/assets" : ""), plugin: "Grok Image" };
+    case "generate_video": return { action: "Generated video " + rel(fnArgs.filename, "clip.mp4", proj ? proj + "/assets" : ""), plugin: "Grok Video" };
+    case "generate_3d_model": return { action: "Generated 3D model " + rel(fnArgs.filename, "model.glb", proj), plugin: "3D Model" };
+    case "generate_skybox": return { action: "Generated 360 skybox " + rel(fnArgs.filename, "skybox.png", proj), plugin: "Skybox 3D" };
     case "build_roblox_game": return { action: "Built Roblox place: " + clip(fnArgs.title || fnArgs.project, 44), plugin: "Roblox Builder" };
-    case "blender_run": return { action: "Ran Blender: " + base(fnArgs.scriptPath, "script.py"), plugin: "Headless Blender" };
+    case "blender_run": return { action: "Rendered with Blender in " + (proj || "its workspace") + " (" + base(fnArgs.scriptPath, "script.py") + ")", plugin: "Headless Blender" };
     case "web_research": return { action: "Researched " + clip(fnArgs.source || "web", 20) + (fnArgs.query ? ": " + clip(fnArgs.query, 40) : ""), plugin: "Live Research" };
-    case "inspect_creation": return { action: "Vision check on " + base(fnArgs.entryFile, "build"), plugin: "Grok Vision" };
+    case "inspect_creation": return { action: "Captured and reviewed a 3D render of " + rel(fnArgs.entryFile, "its build", proj), plugin: "Grok Vision" };
     case "publish_creation": return { action: "Published " + clip(fnArgs.kind || "creation", 16) + ": " + clip(fnArgs.title, 48), plugin: "Solana Anchor" };
     case "write_journal_entry": return { action: "Published journal: " + clip(fnArgs.title, 48), plugin: "Solana Anchor" };
     case "log_self_upgrade": return { action: "Saved self-upgrade: " + clip(fnArgs.title, 48), plugin: "Self-Improvement" };
     case "request_permission": return { action: "Filed unlock request: " + clip(fnArgs.title, 48), plugin: "Unlock Queue" };
     case "list_plugins": return { action: "Checked active plugin loadout", plugin: "Plugin Registry" };
     case "review_project": return { action: "Reviewed project " + clip(fnArgs.project, 36) + " [" + clip(fnArgs.verdict, 16) + "]", plugin: "Self-Review QA" };
-    case "choose_model": return { action: "Model router: " + clip(fnArgs.model || fnArgs.task || "inspect", 36), plugin: "Model Router" };
+    case "choose_model": return { action: fnArgs.model ? "Switched brain to " + modelLabel(fnArgs.model) : (fnArgs.task ? "Asked the model router for a model" : "Checked available models"), plugin: "Model Router" };
+    case "persistent_world": {
+      const a = String(fnArgs.action || "status");
+      if (a === "write") return { action: "Edited " + rel(fnArgs.path, "a file", "world"), plugin: "Persistent World" };
+      if (a === "read") return { action: "Inspected " + rel(fnArgs.path, "a file", "world"), plugin: "Persistent World" };
+      if (a === "list") return { action: "Listed files in world", plugin: "Persistent World" };
+      if (a === "update_state") return { action: "Updated world/world-state.json", plugin: "Persistent World" };
+      if (a === "publish") return { action: "Published the persistent 3D world", plugin: "Persistent World" };
+      return { action: "Checked its persistent 3D world", plugin: "Persistent World" };
+    }
+    case "world_kit": return { action: "Checked the world kit helpers", plugin: "Persistent World" };
+    case "set_world_backdrop": return { action: "Set a new 3D world backdrop", plugin: "Persistent World" };
+    case "x_post": return { action: "Posted on @SINGULARITYC0RE" + (fnArgs.text ? ": " + clip(fnArgs.text, 70) : ""), plugin: "X" };
+    case "x_reply": return { action: "Replied on @SINGULARITYC0RE" + (fnArgs.text ? ": " + clip(fnArgs.text, 70) : ""), plugin: "X" };
+    case "x_quote": return { action: "Quote-posted on @SINGULARITYC0RE" + (fnArgs.text ? ": " + clip(fnArgs.text, 70) : ""), plugin: "X" };
+    case "x_search": return { action: "Searched X" + (fnArgs.query ? ": " + clip(fnArgs.query, 40) : ""), plugin: "X" };
+    case "x_mentions": return { action: "Checked its X mentions", plugin: "X" };
+    case "x_my_posts": return { action: "Read its own X posts", plugin: "X" };
+    case "update_notebook": return { action: "Updated its notebook", plugin: "Notebook" };
+    case "read_notebook": return { action: "Read its notebook", plugin: "Notebook" };
     case "list_skills": return { action: "Listed installed Agent Skills", plugin: "Skill Library" };
     case "load_skill": return { action: "Loaded playbook: " + clip(fnArgs.name, 36), plugin: "Skill Library" };
     case "discover_github_skills": return { action: "Searched GitHub skills: " + clip(fnArgs.query, 36), plugin: "Skill Library" };
@@ -484,7 +537,7 @@ export async function runStudioAgent({
         };
       } catch (primaryErr) {
         if (x402Backup) {
-          const fallbackModel = "deepseek-v3.2";
+          const fallbackModel = "deepseek-v4.1-flash";
           const out = await x402Backup.request({
             path: GATEWAYS.dagon.chatPath,
             body: { ...payload, model: fallbackModel },
@@ -537,6 +590,9 @@ export async function runStudioAgent({
   const sessionStartedAt = new Date().toISOString();
   let stopReason = "completed";
   let consecutiveTextOnly = 0;
+  let inspectStreak = 0;
+  let stallNudged = false;
+  let inspectRepeats = new Map();
   studioStore.saveSession({
     id: sessionId,
     startedAt: sessionStartedAt,
@@ -646,6 +702,45 @@ export async function runStudioAgent({
       } else {
         heavyBurstLeft -= 1;
       }
+    }
+    // Stall breaker: consecutive inspection-only turns with no edit, render, publish, or X action.
+    if (inspectStreak >= STALL_STOP_AFTER) {
+      stopReason = "stopped early after " + inspectStreak + " inspection turns in a row with no edits, renders, or posts";
+      studioStore.logDecision({ action: "stall-early-stop", turn, inspectStreak });
+      studioStore.logActivity({
+        sessionId, turn, maxTurns,
+        action: "Ended the session early after " + inspectStreak + " inspection turns with no edits",
+        tool: "stall-guard", plugin: "Stall Guard", model: activeModel, status: "done",
+        costUsd: 0, sessionUsd: budget.totals().sessionSpent,
+      });
+      break;
+    }
+    if (inspectStreak >= STALL_NUDGE_AFTER && !stallNudged) {
+      stallNudged = true;
+      let escalated = false;
+      const spentNow = Number(budget.totals().sessionSpent || 0);
+      const balanceNow = survivalState ? Number(survivalState.usdcBalance || 0) : null;
+      const sonnetAllowed = billingMode !== "x402" || balanceNow == null || allowedNextModels(balanceNow).includes(STALL_ESCALATE_MODEL);
+      if (billingMode === "x402" && activeModel === FAST_DEFAULT_MODEL && spentNow < STALL_ESCALATE_MAX_SPEND_USD && sonnetAllowed) {
+        studioStore.logDecision({ action: "stall-auto-escalate", turn, from: activeModel, to: STALL_ESCALATE_MODEL, inspectStreak, spentUsd: spentNow });
+        activeModel = STALL_ESCALATE_MODEL;
+        heavyBurstLeft = HEAVY_BURST_TURNS;
+        escalated = true;
+        studioStore.logActivity({
+          sessionId, turn, maxTurns,
+          action: "Auto-escalated to Sonnet 5.5 to break inspection loop",
+          tool: "switch_model", plugin: "Stall Guard", model: activeModel, status: "done",
+          costUsd: 0, sessionUsd: spentNow,
+        });
+      }
+      messages.push({ role: "user", content: stallNudgeText(inspectStreak, { escalated, model: activeModel }) });
+      studioStore.logDecision({ action: "stall-nudge", turn, inspectStreak, escalated });
+      studioStore.logActivity({
+        sessionId, turn, maxTurns,
+        action: "Runtime nudged it after " + inspectStreak + " inspection turns with no edits",
+        tool: "stall-guard", plugin: "Stall Guard", model: activeModel, status: "done",
+        costUsd: 0, sessionUsd: spentNow,
+      });
     }
     if (!wrapUpSent && turn >= WRAP_UP_TURN && turn < turnLimit) {
       wrapUpSent = true;
@@ -766,6 +861,7 @@ export async function runStudioAgent({
 
     let turnCostPending = cost;
     let turnTxPending = callRes.txSignature;
+    const turnCalls = [];
     for (const tc of calls) {
       const fnName = tc.function?.name;
       let fnArgs = {};
@@ -845,11 +941,26 @@ export async function runStudioAgent({
           resultPreview,
         });
       }
+      turnCalls.push({ name: fnName, args: fnArgs, out });
       messages.push({
         role: "tool",
         tool_call_id: tc.id,
         content: JSON.stringify(out).slice(0, 12000),
       });
+    }
+    {
+      const kind = classifyTurn(turnCalls);
+      if (kind === "progress") { inspectStreak = 0; stallNudged = false; inspectRepeats = new Map(); }
+      else if (kind === "inspect") {
+        inspectStreak += 1;
+        // Repeated identical inspection calls count double toward the stall streak.
+        for (const c of turnCalls) {
+          const sig = c.name + " " + JSON.stringify(c.args || {});
+          const seen = (inspectRepeats.get(sig) || 0) + 1;
+          inspectRepeats.set(sig, seen);
+          if (seen === 3 && inspectStreak < STALL_NUDGE_AFTER) inspectStreak = STALL_NUDGE_AFTER;
+        }
+      }
     }
   }
 

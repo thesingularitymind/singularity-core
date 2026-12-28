@@ -11,14 +11,14 @@
 //   - assistant tool_calls and their tool results always travel together, so pairing stays valid
 
 export const COMPACT_DEFAULTS = {
-  keepRecentTurns: 4,      // newest turn groups kept in the window
-  freshToolTurns: 1,       // newest turn groups whose tool results stay detailed
-  freshToolMaxChars: 3500, // cap for a detailed tool result
-  recentToolMaxChars: 1400,// cap for tool results in the recent window but older than freshToolTurns
+  keepRecentTurns: 10,     // newest turn groups kept in the window
+  freshToolTurns: 9,       // newest turn groups whose tool results stay detailed (last 8 to 10 turns)
+  freshToolMaxChars: 2600, // cap for a detailed tool result
+  recentToolMaxChars: 1200,// cap for tool results in the recent window but older than freshToolTurns
   oldArgMaxChars: 400,     // cap for tool-call arguments in recent-but-not-fresh groups
   freshArgMaxChars: 12000, // cap for tool-call arguments in the fresh groups
   summaryMaxChars: 4000,   // rolling working-memory summary budget
-  maxWindowChars: 60000,   // hard ceiling on the serialized window (excluding system prompt)
+  maxWindowChars: 96000,   // hard ceiling on the serialized window (excluding system prompt)
 };
 
 // Inline base64 / data URIs are useless as text and expensive: replace long blobs with a short marker.
@@ -226,9 +226,10 @@ export function compactMessagesForTurn(messages, opts = {}) {
       return compactMessagesForTurn(messages, {
         ...opts,
         _tight: true,
-        keepRecentTurns: Math.max(2, Math.min(o.keepRecentTurns, 3)),
-        freshToolTurns: 1,
-        freshToolMaxChars: Math.min(o.freshToolMaxChars, 3500),
+        // Stay lean by shrinking each result, not by forgetting the last 8 turns of file reads.
+        keepRecentTurns: Math.max(8, Math.min(o.keepRecentTurns, 8)),
+        freshToolTurns: 8,
+        freshToolMaxChars: Math.min(o.freshToolMaxChars, 1400),
         summaryMaxChars: Math.min(o.summaryMaxChars, 3000),
       });
     }
