@@ -2,9 +2,11 @@
 // Enforces BOTH daily and monthly global caps AND per-channel caps BEFORE every API call.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { MODEL_MENU } from "./wake-pacing.js";
 
 // Conservative per-unit pricing estimates (USD) for xAI models.
 export const MODEL_PRICING = {
+  ...Object.fromEntries(MODEL_MENU.map((m) => [m.id, { inputPerM: m.input, outputPerM: m.output }])),
   "grok-4.7": { inputPerM: 3.0, outputPerM: 15.0 },
   "grok-4.6": { inputPerM: 3.0, outputPerM: 15.0 },
   "grok-4.5": { inputPerM: 3.0, outputPerM: 15.0 },

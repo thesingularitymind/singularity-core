@@ -15,7 +15,7 @@ import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js
 import { modelCatalog, selectModel } from "./model-router.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { getCoinRunway, MODEL_MATCHING_GUIDANCE, FUNDED_WAKE_GUIDANCE } from "./coin-runway.js";
-import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL, saveNextModelRequest, allowedNextModels, MODEL_MENU, resolveSessionModel } from "./wake-pacing.js";
+import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL, saveNextModelRequest, allowedNextModels, MODEL_MENU, MODEL_MENU_DESCRIPTION, FLAGSHIP_MODEL_IDS, FLAGSHIP_MIN_USD, FRONTIER_COST_GUIDANCE, resolveSessionModel } from "./wake-pacing.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 import { createGithubStorage, cleanRepoPath, isSecretPath, contentTypeFor } from "./github-storage.js";
 import { x402Discover, x402Call } from "./x402-universal.js";
@@ -594,11 +594,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "choose_model",
-      description: "Inspect your live Solana USDC survival tier and choose an AI model for subsequent turns (e.g. xai/grok-4.7, anthropic/claude-sonnet-5.5, qwen/qwen3.7-flash) within your active tier.",
+      description: "Inspect your live Solana USDC survival tier and choose an AI model for subsequent turns within your active tier. " + FRONTIER_COST_GUIDANCE + " " + MODEL_MENU_DESCRIPTION,
       parameters: {
         type: "object",
         properties: {
-          model: { type: "string", description: "Optional explicit model id to switch to (omit to inspect catalog and tier)." },
+          model: { type: "string", description: "Optional explicit model id to switch to (omit to inspect catalog and tier). Menu: " + MODEL_MENU.map((m) => m.id).join(", ") + "." },
           task: { type: "string", description: "Optional task type (coding, reasoning, vision, fast, writing) for automatic recommendation." },
           reason: { type: "string", description: "Why you are switching models." },
         },
@@ -732,12 +732,12 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, only request 0.5 (30 seconds) to 5 minutes. Never request 30 or 60 minutes or anything above 5 minutes while funded. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, only request 0.5 (30 seconds) to 5 minutes. Never request 30 or 60 minutes or anything above 5 minutes while funded. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model picks from your model menu. " + MODEL_MENU_DESCRIPTION + " " + FRONTIER_COST_GUIDANCE + " Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
           minutes: { type: "number", description: "Minutes to rest before the next session. With $10 USDC or more, only request 0.5 to 5 minutes, never 30 or 60. Values up to 240 are only for balances below $10." },
-          next_model: { type: "string", description: "Optional model id for the next session." },
+          next_model: { type: "string", enum: MODEL_MENU.map((m) => m.id), description: "Optional model id for the next session. Flagship models require $" + FLAGSHIP_MIN_USD + " USDC or more." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
         required: [],
@@ -1978,6 +1978,8 @@ export function createAgentToolRunner({
             ok: true,
             survival,
             allowedModels: survival.allowedModels,
+            modelMenu: MODEL_MENU,
+            availableMenuModels: allowedNextModels(Number(survival.usdcBalance ?? 0)),
             catalogCount: catalog.models.length,
             recommended: survival.preferredDefaultModel,
           };
@@ -1992,7 +1994,9 @@ export function createAgentToolRunner({
           });
           chosen = picked?.model?.id || survival.preferredDefaultModel;
         }
-        if (billingMode === "x402" && chosen && !allowedNextModels(Number(survival.usdcBalance ?? 0)).includes(chosen) && !isModelAllowedForTier(chosen, survival)) {
+        const flagshipChoice = chosen && (FLAGSHIP_MODEL_IDS.includes(chosen) ? chosen : FLAGSHIP_MODEL_IDS.includes("xai/" + chosen) ? "xai/" + chosen : null);
+        const flagshipLocked = Boolean(flagshipChoice && flagshipChoice !== "anthropic/claude-sonnet-5.5" && Number(survival.usdcBalance ?? 0) < FLAGSHIP_MIN_USD);
+        if (billingMode === "x402" && chosen && (flagshipLocked || (!allowedNextModels(Number(survival.usdcBalance ?? 0)).includes(chosen) && !isModelAllowedForTier(chosen, survival)))) {
           return {
             ok: false,
             error: `Model ${chosen} is locked in ${survival.label} (balance ${survival.usdcBalance.toFixed(2)} USDC, Survival Floor ${survival.survivalFloorUsd.toFixed(2)} USDC).`,

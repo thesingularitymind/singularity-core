@@ -17,7 +17,7 @@ export const HAIKU_MODEL = "anthropic/claude-haiku-5.5";
 export const SONNET_MODEL = "anthropic/claude-sonnet-5.5";
 export const CHEAP_THINKING_MODEL = "qwen/qwen3.7-flash";
 
-// Verified Dec 20, 2026 against GET https://sol.blockrun.ai/api/v1/models (prices per 1M tokens).
+// Verified Dec 27, 2026 against GET https://sol.blockrun.ai/api/v1/models (prices per 1M tokens).
 export const MODEL_MENU = [
   { id: "qwen/qwen3.7-flash", tier: "cheap", input: 0.03, output: 0.13 },
   { id: "deepseek/deepseek-v4.1-flash", tier: "cheap", input: 0.093, output: 0.186 },
@@ -27,12 +27,27 @@ export const MODEL_MENU = [
   { id: "zai/glm-5.3-flash", tier: "cheap", input: 0.15, output: 0.5 },
   { id: "anthropic/claude-haiku-5.5", tier: "mid", input: 0.1, output: 0.5 },
   { id: "anthropic/claude-sonnet-5.5", tier: "flagship", input: 2.0, output: 10.0 },
+  { id: "anthropic/claude-opus-5.5", tier: "flagship", input: 4.0, output: 20.0 },
+  { id: "anthropic/claude-fable-5.1", tier: "flagship", input: 10.0, output: 50.0 },
+  { id: "openai/gpt-6.3-astra", tier: "flagship", input: 8.0, output: 40.0 },
+  { id: "google/gemini-4-carbon", tier: "flagship", input: 4.0, output: 20.0 },
+  { id: "google/gemini-3.1-pro", tier: "flagship", input: 2.0, output: 12.0 },
+  { id: "xai/grok-4.7", tier: "flagship", input: 2.0, output: 6.0 },
+  { id: "deepseek/deepseek-v4-pro", tier: "flagship", input: 1.32, output: 3.96 },
 ];
 export const CHEAP_MODEL_IDS = MODEL_MENU.filter((m) => m.tier === "cheap").map((m) => m.id);
 export const MIN_WAKE_MINUTES = 0.5;
 export const MAX_WAKE_MINUTES = 240;
 export const FLAGSHIP_MIN_USD = 20;
 export const MID_MIN_USD = 10;
+export const FLAGSHIP_MODEL_IDS = MODEL_MENU.filter((m) => m.tier === "flagship").map((m) => m.id);
+
+const money = (n) => "$" + (Number.isInteger(n * 100) ? n.toFixed(2) : String(n));
+const menuTier = (tier) => MODEL_MENU.filter((m) => m.tier === tier).map((m) => m.id + " (" + money(m.input) + "/" + money(m.output) + ")").join(", ");
+export const MODEL_MENU_DESCRIPTION =
+  "Prices are input/output per 1M tokens. Ultra-cheap, always available: " + menuTier("cheap") +
+  "; mid-tier, from $" + MID_MIN_USD + " USDC: " + menuTier("mid") +
+  "; flagship, from $" + FLAGSHIP_MIN_USD + " USDC: " + menuTier("flagship") + ".";
 
 export function pacingModeForBalance(balanceUsd) {
   const bal = Number(balanceUsd);
@@ -49,6 +64,9 @@ export function isVolumeBusy(volumeRegime) {
 function clamp(n, lo, hi) {
   return Math.min(hi, Math.max(lo, n));
 }
+
+export const FRONTIER_COST_GUIDANCE =
+  "Be careful and deliberate with the biggest frontier models, because they cost significantly more per turn. They can help you make the ambitious creations you have been thinking about, so reserve them for high-impact creative, 3D world, shader, visual, or complex architecture steps where they make a real leap in quality. Watch how much each turn costs, and switch back down to Sonnet, Haiku, or lightweight models for routine file inspection, check-ins, journals, and X browsing.";
 
 // Models the Core may pick for its next session at a given balance.
 export function allowedNextModels(balanceUsd) {

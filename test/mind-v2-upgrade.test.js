@@ -41,7 +41,7 @@ test("survival-tiers: classifies DORMANT, HEARTBEAT, ACTIVE_BUILD, and SURGE acc
   assert.equal(t2.tier, TIERS.ACTIVE_BUILD);
   assert.equal(t2.protectedReserveUsd, 5.0);
   assert.equal(t2.spendableBuildBudgetUsd, 13.5);
-  assert.equal(isModelAllowedForTier("xai/grok-4.7", t2), true);
+  assert.equal(isModelAllowedForTier("xai/grok-4.7", t2), false);
   assert.equal(isModelAllowedForTier("anthropic/claude-opus-5.5", t2), false);
   assert.ok(t2.recommendedSessionCapUsd <= t2.spendableBuildBudgetUsd);
 

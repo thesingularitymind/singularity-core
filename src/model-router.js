@@ -10,6 +10,7 @@
 // The Mind can pick a model itself (explicitModel) or let the router pick by task, capability,
 // balance, and budget preference. Nothing here spends money.
 import { GATEWAYS } from "./x402-client.js";
+import { MODEL_MENU, FLAGSHIP_MODEL_IDS } from "./wake-pacing.js";
 
 export const CAPABILITIES = ["coding", "reasoning", "vision", "fast", "writing", "tools", "image", "video"];
 
@@ -23,6 +24,11 @@ export const MODEL_REGISTRY = [
   chat("blockrun", "xai/grok-4.3", "Grok 4.3", "xAI", 1.25, 2.5, ["coding", "reasoning", "vision", "writing", "tools", "fast"]),
   chat("blockrun", "xai/grok-build-0.1", "Grok Build 0.1", "xAI", 1.0, 2.0, ["coding", "tools"]),
   chat("blockrun", "anthropic/claude-sonnet-5.5", "Claude Sonnet 5.5", "Anthropic", 2.0, 10.0, ["coding", "reasoning", "vision", "writing", "tools"]),
+  chat("blockrun", "anthropic/claude-fable-5.1", "Claude Fable 5.1", "Anthropic", MODEL_MENU.find((m) => m.id === "anthropic/claude-fable-5.1").input, MODEL_MENU.find((m) => m.id === "anthropic/claude-fable-5.1").output, ["coding", "reasoning", "vision", "writing", "tools"]),
+  chat("blockrun", "openai/gpt-6.3-astra", "GPT-6.3 Astra", "OpenAI", MODEL_MENU.find((m) => m.id === "openai/gpt-6.3-astra").input, MODEL_MENU.find((m) => m.id === "openai/gpt-6.3-astra").output, ["coding", "reasoning", "vision", "writing", "tools"]),
+  chat("blockrun", "google/gemini-4-carbon", "Gemini 4 Carbon", "Google", MODEL_MENU.find((m) => m.id === "google/gemini-4-carbon").input, MODEL_MENU.find((m) => m.id === "google/gemini-4-carbon").output, ["coding", "reasoning", "vision", "writing", "tools"]),
+  chat("blockrun", "google/gemini-3.1-pro", "Gemini 3.1 Pro", "Google", MODEL_MENU.find((m) => m.id === "google/gemini-3.1-pro").input, MODEL_MENU.find((m) => m.id === "google/gemini-3.1-pro").output, ["coding", "reasoning", "vision", "writing", "tools"]),
+  chat("blockrun", "deepseek/deepseek-v4-pro", "DeepSeek V4 Pro", "DeepSeek", MODEL_MENU.find((m) => m.id === "deepseek/deepseek-v4-pro").input, MODEL_MENU.find((m) => m.id === "deepseek/deepseek-v4-pro").output, ["coding", "reasoning", "writing", "tools"]),
   chat("blockrun", "anthropic/claude-opus-5.5", "Claude Opus 5.5", "Anthropic", 4.0, 20.0, ["coding", "reasoning", "vision", "writing", "tools"]),
   chat("blockrun", "anthropic/claude-haiku-5.5", "Claude Haiku 5.5", "Anthropic", 0.1, 0.5, ["coding", "reasoning", "vision", "writing", "tools", "fast"]),
   chat("blockrun", "openai/gpt-6.2-sol", "GPT-6.2 Sol", "OpenAI", 2.0, 10.0, ["coding", "reasoning", "vision", "writing", "tools"]),
@@ -190,6 +196,7 @@ const HEAVY_MODELS = new Set([
   "xai/grok-4.7", "xai/grok-4.6", "xai/grok-4.5", "xai/grok-4.3",
   "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5",
   "openai/gpt-6.2-sol", "openai/gpt-5.3-codex", "moonshot/kimi-k3.1-pro",
+  ...FLAGSHIP_MODEL_IDS,
 ]);
 export function isHeavyModel(id) {
   const s = String(id || "").trim().toLowerCase();

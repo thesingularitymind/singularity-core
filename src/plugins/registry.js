@@ -51,7 +51,7 @@ export function detectPlugins({ env = process.env, vendorDir = null } = {}) {
       id: "xai-grok-brain",
       name: hasX402 ? "BlockRun x402 Brain & Vision" : "xAI Grok Brain & Vision",
       category: "Core AI & Media",
-      engine: hasX402 ? "grok-4.7, claude-5.5, qwen-3.7" : "grok-4.7, grok-4.3",
+      engine: hasX402 ? "claude-opus-5.5, claude-fable-5.1, gpt-6.3-astra, gemini-4-carbon, gemini-3.1-pro, grok-4.7, deepseek-v4-pro, claude-5.5, qwen-3.7" : "grok-4.7, grok-4.3",
       description: "Autonomous reasoning, model selection, tool orchestration, code generation, and visual self-review.",
       status: hasXai ? "active" : "needs-key",
       envVars: hasX402 ? ["MIND_WALLET_PRIVATE_KEY"] : ["XAI_API_KEY"],

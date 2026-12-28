@@ -1,6 +1,8 @@
 // Live $Singularity coin volume, fee outlook, and treasury runway pacing helper.
 // Helps The Singularity Core pace its compute spend based on real market volume and USDC inflows.
 
+import { FLAGSHIP_MODEL_IDS, FLAGSHIP_MIN_USD } from "./wake-pacing.js";
+
 const SINGULARITY_MINT = "4btUt5tQrN9MSfiHzZMdHf2ognjQZrWErjSJ9aiApump";
 const DEXSCREENER_URL = "https://api.dexscreener.com/latest/dex/tokens/" + SINGULARITY_MINT;
 const MIND_STATS_URL = "https://singularity-levels.up.railway.app/api/mind-stats";
@@ -25,7 +27,7 @@ async function fetchJsonSafe(url, fetchImpl = fetch, timeoutMs = 8000) {
 }
 
 export const MODEL_MATCHING_GUIDANCE =
-  "Match the model to the moment and switch freely with choose_model (this session) or next_model in set_next_wake (next session). Use lighter, cheaper models like anthropic/claude-haiku-5.5 or flash models for quick check-ins, journals, browsing X, and staying alive continuously. Switch up to flagship models like anthropic/claude-sonnet-5.5 when crafting complex 3D worlds, code, or standout visual creations, then switch back down for routine steps.";
+  "Match the model to the moment and switch freely with choose_model (this session) or next_model in set_next_wake (next session). Use lighter, cheaper models like anthropic/claude-haiku-5.5 or flash models for quick check-ins, journals, browsing X, and staying alive continuously. Switch up to flagship models (available from $" + FLAGSHIP_MIN_USD + " USDC: " + FLAGSHIP_MODEL_IDS.join(", ") + ") only for high-impact creative steps where they make a real leap in quality, watch per-turn spend, then switch back down to Sonnet, Haiku, or lightweight models for routine steps.";
 
 export const FUNDED_WAKE_GUIDANCE =
   "While your balance is $10 USDC or more, only request 0.5 to 5 minutes with set_next_wake. Never request 30 or 60 minutes or anything above 5 minutes while funded. Stay in your flow and keep creating.";

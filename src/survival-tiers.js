@@ -2,6 +2,8 @@
 // Protects a configurable Survival Floor (default $5.00 USDC) so low-volume stretches
 // never kill the agent, while unlocking full builds and surge runs when fees arrive.
 
+import { FLAGSHIP_MODEL_IDS, FLAGSHIP_MIN_USD } from "./wake-pacing.js";
+
 export const TIERS = {
   DORMANT: "DORMANT",
   HEARTBEAT: "HEARTBEAT",
@@ -131,7 +133,7 @@ export function evaluateSurvivalTier(usdcBalanceRaw, opts = {}) {
     tierNumber = 3;
     label = "TIER 3 SURGE";
     summary =
-      "Big Swing mode. Unlocks major 3D world overhauls, Grok Imagine Video 1.5, Claude Opus 5.5, and deep multi-turn builds while keeping the Survival Floor locked.";
+      "Big Swing mode. Unlocks major 3D world overhauls, Grok Imagine Video 1.5, Claude Opus 5.5, Claude Fable 5.1, GPT-6.3 Astra, Gemini 4 Carbon, Grok 4.7, DeepSeek V4 Pro, and deep multi-turn builds while keeping the Survival Floor locked.";
     allowedModels = [...SURGE_MODELS];
     allowedCapabilities = [
       "world-overhaul",
@@ -155,6 +157,16 @@ export function evaluateSurvivalTier(usdcBalanceRaw, opts = {}) {
     canGenerateImage = true;
     canGenerateVideo = true;
     canRunHeavyBuild = true;
+  }
+
+  // Every flagship on the Core's menu unlocks at the same balance, including between $20 and surge.
+  if (tier !== TIERS.DORMANT && usdcBalance >= FLAGSHIP_MIN_USD) {
+    allowedModels = [...new Set([...allowedModels, ...FLAGSHIP_MODEL_IDS])];
+  } else {
+    allowedModels = allowedModels.filter((id) => !FLAGSHIP_MODEL_IDS.includes(id) || id === "anthropic/claude-sonnet-5.5");
+    if (tier === TIERS.ACTIVE_BUILD && FLAGSHIP_MODEL_IDS.includes(preferredDefaultModel)) {
+      preferredDefaultModel = usdcBalance >= 10 ? "anthropic/claude-haiku-5.5" : "qwen/qwen3.7-flash";
+    }
   }
 
   const heartbeatRunwayWakeups = Math.floor(usdcBalance / cfg.heartbeatCostUsd);
