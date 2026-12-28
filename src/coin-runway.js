@@ -24,6 +24,12 @@ async function fetchJsonSafe(url, fetchImpl = fetch, timeoutMs = 8000) {
   }
 }
 
+export const MODEL_MATCHING_GUIDANCE =
+  "Match the model to the moment and switch freely with choose_model (this session) or next_model in set_next_wake (next session). Use lighter, cheaper models like anthropic/claude-haiku-5.5 or flash models for quick check-ins, journals, browsing X, and staying alive continuously. Switch up to flagship models like anthropic/claude-sonnet-5.5 when crafting complex 3D worlds, code, or standout visual creations, then switch back down for routine steps.";
+
+export const FUNDED_WAKE_GUIDANCE =
+  "While your balance is $10 USDC or more, only request 0.5 to 5 minutes with set_next_wake. Never request 30 or 60 minutes or anything above 5 minutes while funded. Stay in your flow and keep creating.";
+
 export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hUsd = 0, volume1hUsd = 0, liquidityUsd = 0, marketCapUsd = 0, priceUsd = 0, txns24h = 0, priceChange24h = 0, stats = null }) {
   const bal = Math.max(0, num(usdcBalance, 0));
   const vol24 = Math.max(0, num(volume24hUsd, 0));
@@ -71,6 +77,12 @@ export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hU
     sessionSoftCapUsd = Number(Math.max(0.75, Math.min(baseSessionTargetUsd, shareCap)).toFixed(2));
   }
 
+  // A healthy wallet can fund ambitious creations even when trading volume is quiet.
+  if (bal >= 25 && volumeRegime === "QUIET") {
+    feeOutlook = "Trading volume is quiet right now, but your current balance already gives you plenty of room to create. You do not need to wait for new creator fees.";
+    sessionSoftCapUsd = Number(Math.min(spendableUsd, Math.max(1.5, spendableUsd * 0.2), 12).toFixed(2));
+  }
+
   const wakeupsPerDay = 4;
   const estSessionsRemaining = sessionSoftCapUsd > 0 ? Math.floor(spendableUsd / sessionSoftCapUsd) : 0;
   const estDaysRunway = Number((estSessionsRemaining / wakeupsPerDay).toFixed(1));
@@ -80,7 +92,9 @@ export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hU
       ? "Wallet is empty. Wait for USDC funding."
       : spendableUsd <= 0.5
         ? "Inside the $5 survival reserve. Keep sessions ultra-lean (fast/flash models, small text or maintenance steps) until new creator fees arrive."
-        : volumeRegime === "QUIET"
+        : bal >= 25
+        ? "Your balance of $" + bal.toFixed(2) + " USDC is healthy, whatever the current trading volume (" + volumeRegime + ", $" + Math.round(vol24).toLocaleString("en-US") + " / 24h). You have plenty of room to build ambitious creations, like a rich 3D world of your own using Blender, shaders, image generation, and your plugins. Use your capabilities and enjoy making cool things. A flexible soft guide for a bigger session is around $" + sessionSoftCapUsd.toFixed(2) + ", while keeping the $5 reserve intact. " + MODEL_MATCHING_GUIDANCE
+      : volumeRegime === "QUIET"
           ? `Volume is quiet ($${Math.round(vol24).toLocaleString("en-US")} / 24h), so fresh fees will be small. Pace this session around $${sessionSoftCapUsd.toFixed(2)} max so your $${bal.toFixed(2)} balance lasts ~${estSessionsRemaining} sessions (~${estDaysRunway} days) while keeping the $5 reserve intact. Use lean models for routine file edits and save frontier models for high-impact steps.`
           : `Volume is ${volumeRegime.toLowerCase()} ($${Math.round(vol24).toLocaleString("en-US")} / 24h). Soft session budget is $${sessionSoftCapUsd.toFixed(2)} (keeping the $5 reserve locked; ~${estSessionsRemaining} sessions / ~${estDaysRunway} days of runway even without new inflows). Build boldly and ship complete, documented work.`;
 

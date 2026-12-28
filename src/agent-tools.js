@@ -14,7 +14,7 @@ import { anchorCreationProof } from "./anchor.js";
 import { evaluateSurvivalTier, isModelAllowedForTier } from "./survival-tiers.js";
 import { modelCatalog, selectModel } from "./model-router.js";
 import { openOwnerNotes } from "./owner-notes.js";
-import { getCoinRunway } from "./coin-runway.js";
+import { getCoinRunway, MODEL_MATCHING_GUIDANCE, FUNDED_WAKE_GUIDANCE } from "./coin-runway.js";
 import { computeNextWakeDelay, saveNextWakeRequest, readNextWakeRequest, pacingModeForBalance, PACING, HAIKU_MODEL, saveNextModelRequest, allowedNextModels, MODEL_MENU, resolveSessionModel } from "./wake-pacing.js";
 import { listSkills, loadSkill, discoverGithubSkills, installGithubSkill, inspectGithubSkill, browseSkillCatalog, listRepoSkillFiles, createSkill } from "./skills-manager.js";
 import { createGithubStorage, cleanRepoPath, isSecretPath, contentTypeFor } from "./github-storage.js";
@@ -719,7 +719,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "check_coin_runway",
-      description: "Check live $Singularity trading volume (1h/6h/24h), liquidity, market cap, estimated daily creator fee inflows, current USDC balance, and recommended session pacing target so you can build continuously without burning through your treasury.",
+      description: "Check live $Singularity trading volume (1h/6h/24h), liquidity, market cap, estimated daily creator fee inflows, current USDC balance, and recommended session pacing. With $25 USDC or more, your balance is healthy enough for ambitious creations even when trading volume is quiet.",
       parameters: {
         type: "object",
         properties: {
@@ -732,11 +732,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, breathers are capped at 0.5 (30 seconds) to 5 minutes; longer requests are shortened to 5 minutes. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, only request 0.5 (30 seconds) to 5 minutes. Never request 30 or 60 minutes or anything above 5 minutes while funded. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "number", description: "Minutes to rest before the next session: 0.5 to 5 while balance is $10 USDC or more; 0.5 to 240 only when funds drop below $10." },
+          minutes: { type: "number", description: "Minutes to rest before the next session. With $10 USDC or more, only request 0.5 to 5 minutes, never 30 or 60. Values up to 240 are only for balances below $10." },
           next_model: { type: "string", description: "Optional model id for the next session." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
@@ -2106,7 +2106,7 @@ export function createAgentToolRunner({
             pacingMode: plan.pacingMode,
             defaultNextWakeMinutes: plan.nextWakeMinutes,
             pendingNextWakeRequest: req,
-            rules: "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 5 minutes while balance is $10 USDC or more (longer requests are shortened to 5 minutes). Longer breaks, up to 240 minutes, only apply when funds drop below $10. With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
+            rules: (bal >= 10 ? FUNDED_WAKE_GUIDANCE + " " : "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 5 minutes while balance is $10 USDC or more (longer requests are shortened to 5 minutes). Longer breaks, up to 240 minutes, only apply when funds drop below $10. ") + (bal >= 25 ? MODEL_MATCHING_GUIDANCE + " " : "") + "With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
             allowedNextModels: allowedNextModels(bal),
           },
         };
@@ -2125,13 +2125,8 @@ export function createAgentToolRunner({
         let regime = "QUIET";
         try { regime = (await getCoinRunway({ usdcBalance: bal, fetchImpl })).volumeRegime || "QUIET"; } catch {}
         const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: regime, requestedMinutes: Number(args.minutes) });
-        studioStore.logActivity({
-          action: "Set its own next wake in " + plan.nextWakeMinutes + " min (" + plan.pacingMode + ")",
-          tool: "set_next_wake",
-          plugin: "Self Pacing",
-          status: "done",
-        });
-        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: plan.wakeReason };
+        // The agent loop writes one activity entry with the applied wake time.
+        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: bal >= 10 ? FUNDED_WAKE_GUIDANCE : plan.wakeReason };
       }
 
       if (name === "github_publish") {

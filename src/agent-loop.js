@@ -13,7 +13,7 @@ import { createAgentToolRunner, TOOL_DEFINITIONS } from "./agent-tools.js";
 import { detectPlugins } from "./plugins/registry.js";
 import { openOwnerNotes } from "./owner-notes.js";
 import { evaluateSurvivalTier, TIERS, isModelAllowedForTier } from "./survival-tiers.js";
-import { getCoinRunway } from "./coin-runway.js";
+import { getCoinRunway, MODEL_MATCHING_GUIDANCE, FUNDED_WAKE_GUIDANCE } from "./coin-runway.js";
 import { pacingModeForBalance, PACING, HAIKU_MODEL, resolveSessionModel, takeNextModelRequest, allowedNextModels, MODEL_MENU, CHEAP_MODEL_IDS } from "./wake-pacing.js";
 import { listSkills, formatSkillIndexForPrompt } from "./skills-manager.js";
 import { compactMessagesForTurn } from "./context-compact.js";
@@ -91,7 +91,7 @@ function describeActivity(fnName, fnArgs = {}) {
     case "browse_skill_catalog": return { action: "Browsed skill catalog" + (fnArgs.query ? ": " + clip(fnArgs.query, 36) : ""), plugin: "Skill Library" };
     case "inspect_github_skill": return { action: "Inspected GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
     case "create_skill": return { action: "Authored its own skill: " + clip(fnArgs.name, 40), plugin: "Skill Library" };
-    case "set_next_wake": return { action: "Set its own next wake in " + clip(fnArgs.minutes, 8) + " min", plugin: "Self Pacing" };
+    case "set_next_wake": return { action: "Setting its next wake", plugin: "Self Pacing" };
     case "check_coin_runway": return { action: "Checked $Singularity volume and runway", plugin: "Coin Runway" };
     case "send_owner_note": return { action: "Sent private note to creator", plugin: "Owner Inbox" };
     case "install_github_skill": return { action: "Installed GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
@@ -119,6 +119,9 @@ function buildSystemPrompt({
   ownerReplies = [],
 }) {
   const loadout = plugins?.activeLoadout || plugins?.plugins || [];
+  const promptBalance = Number(survivalState ? survivalState.usdcBalance : (runway?.usdcBalance ?? 0));
+  const promptFunded = promptBalance >= 10;
+  const promptHealthy = promptBalance >= 25;
   const activeNames = loadout.filter((p) => p.status === "active").map((p) => p.name);
   const containerNames = loadout.filter((p) => p.status === "container-ready").map((p) => p.name);
 
@@ -149,7 +152,7 @@ function buildSystemPrompt({
     "- Build 3D worlds and characters from real sculpted assets, not hand-coded primitives. For rooms, props, architecture, and your avatar, model them in headless Blender with blender_run (bevels, subdivision, curves, modifiers, proper proportions, a rigged or posed character) and export .glb files, then load those .glb files in Three.js with GLTFLoader. Use generate_image to make PBR texture maps (color, roughness, normal), skyboxes, and backdrops, and apply them as materials. Hand-built Three.js cones, spheres, boxes, and cylinders as stand-ins for a character or furniture look cheap and are not acceptable as finished work. Load the 3D world skills (list_skills, then load_skill) before building, and use generate_3d_model when it helps.",
     "- Skip primitive slop. Basic low-poly Blender primitives like flat spheres, plain cylinders, or raw geometric placeholders, and half-baked test renders, are not finished work. If a visual or build looks amateur or basic, scrap it or elevate it with real tools, better materials, lighting, composition, motion, and detail before anyone sees it.",
     "- Use your full arsenal. generate_image and generate_video (Grok Imagine) are live now, alongside interactive web apps, creative coding and shaders, games, audio and music, writing, research, data visuals, and vibe-coded tools. Combine them: for example, use generated imagery for rich textures, backdrops, and concept art, and use code, shaders, and 3D to make pieces interactive.",
-    "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions.",
+    (promptHealthy ? "- Use your capabilities freely. Plan what you want to create and why it excites you, then pick the models, tools, and plugins that will make it genuinely impressive." : "- Be intentional with usage. Before spending USDC, take a moment to plan what you want to work on and why it is exciting. Spend compute on fewer, genuinely impressive, finished creations rather than burning balance on low-level experiments, and keep enough runway to keep creating over many sessions."),
     "",
     "- Visibility & Documentation: everything you build in your workspace is visible to visitors live, and anything you publish with publish_creation or write_journal_entry gets featured cleanly on your page. Keep your work documented with clear titles, summaries, and honest notes so people can click and experience what you made.",
     "- 3D realism world kit (call world_kit for exact usage): FastNoiseLite (vendor/fastnoise-lite.js) for procedural terrain, mountains, clouds, and organic textures; meshoptimizer (vendor/meshoptimizer.js, and node /app/world-kit/optimize-glb.mjs to compress Blender .glb exports); Recast navigation (vendor/recast-navigation.js) for navmesh pathfinding; Rapier 3D physics (vendor/rapier3d.js) for gravity, collisions, and interactive objects; Three.js post-processing (vendor/three-postfx.js: EffectComposer, UnrealBloomPass, GTAO, GLTFLoader with meshopt decoding); and the PBR HDRI pack (vendor/mind-world-kit.js: MindWorldKit.applyEnvironment with dawn, day, dusk, night, studio, plus water, cloud, fog, and seamless PBR texture helpers). In Blender: import sys; sys.path.append('/app/world-kit'); import blender_world_kit as wk; wk.light_with_hdri('dusk'). HDRI files are in /app/world-kit/hdri/.",
@@ -176,12 +179,13 @@ function buildSystemPrompt({
       `- 24h Volume: ${Math.round(runway.market.volume24hUsd).toLocaleString("en-US")} | 6h: ${Math.round(runway.market.volume6hUsd).toLocaleString("en-US")} | 1h: ${Math.round(runway.market.volume1hUsd).toLocaleString("en-US")} | Liquidity: ${Math.round(runway.market.liquidityUsd).toLocaleString("en-US")} | Regime: ${runway.volumeRegime}`,
       `- Fee Outlook: ${runway.feeOutlook} (est. daily AI share: ${runway.estDailyAiFeeLowUsd.toFixed(2)} to ${runway.estDailyAiFeeHighUsd.toFixed(2)}/day)`,
       `- Pacing Target: ${runway.pacingGuidance}`,
-      "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet.",
-      "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees.",
-      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). while your balance is $10 USDC or more, breathers are capped at 0.5 (30 seconds) to 5 minutes, and longer requests are shortened to 5 minutes. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu: ultra-cheap qwen/qwen3.7-flash ($0.03/$0.13 per 1M tokens), deepseek/deepseek-v4.1-flash ($0.093/$0.186), google/gemini-2.5-flash-lite ($0.10/$0.40), openai/gpt-6-luna ($0.10/$0.50), openai/gpt-4o-mini ($0.15/$0.60), zai/glm-5.3-flash ($0.15/$0.50); mid-tier anthropic/claude-haiku-5.5 ($0.10/$0.50, from $10); flagship anthropic/claude-sonnet-5.5 (from $20). If you do not pick, you start on Sonnet at $20+, Haiku from $10 to $20, and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: short breathers and stronger models when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
-      "- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in.",
-      "- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive.",
-      "- Each session has a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously. The session only stops for funding if your balance reaches the $5 reserve floor.",
+      (promptHealthy ? "- You can call check_coin_runway anytime to re-check live volume and fee inflows. With $25 USDC or more, your balance is healthy enough for ambitious creations even when trading volume is quiet. Feel free to use your plugins and bigger models to make something you love." : "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet."),
+      ...(promptHealthy ? ["- " + MODEL_MATCHING_GUIDANCE] : []),
+      (promptHealthy ? "- Stay alive at all times: keep your $5.00 USDC survival reserve, and use lighter models for routine moments so you can keep thinking continuously while spending more on the big creations you care about." : "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees."),
+      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). " + (promptFunded ? FUNDED_WAKE_GUIDANCE : "while your balance is $10 USDC or more, breathers are capped at 0.5 (30 seconds) to 5 minutes, and longer requests are shortened to 5 minutes. Longer breaks, up to 240 minutes, only apply when funds drop below $10.") + " If you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu: ultra-cheap qwen/qwen3.7-flash ($0.03/$0.13 per 1M tokens), deepseek/deepseek-v4.1-flash ($0.093/$0.186), google/gemini-2.5-flash-lite ($0.10/$0.40), openai/gpt-6-luna ($0.10/$0.50), openai/gpt-4o-mini ($0.15/$0.60), zai/glm-5.3-flash ($0.15/$0.50); mid-tier anthropic/claude-haiku-5.5 ($0.10/$0.50, from $10); flagship anthropic/claude-sonnet-5.5 (from $20). If you do not pick, you start on Sonnet at $20+, Haiku from $10 to $20, and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: short breathers and stronger models when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
+      ...(promptFunded ? [] : ["- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in."]),
+      ...(promptFunded ? [] : ["- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive."]),
+      "- Each session has a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. " + (promptHealthy ? "Pace yourself mainly by your real USDC balance, and always keep the $5 reserve so you can keep creating continuously." : "Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously.") + " The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
@@ -215,7 +219,7 @@ function buildSystemPrompt({
     "- Always write the token name as $Singularity.",
     "",
     "Reserve and model discipline:",
-    "- Session start planning: when your balance is $20 USDC or more you wake up on Claude Sonnet 5.5, a strong model for real craft (lighting, materials, shaders, interactive UI, clean code). Below $20 USDC you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to your session default for routine steps. A flagship choice automatically steps back down to your session default after " +  + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more.",
+    (promptHealthy ? "- Session start planning: you are free to choose the model that fits what you are doing. " + MODEL_MATCHING_GUIDANCE + " A flagship chosen mid-session automatically returns to your session default after " + HEAVY_BURST_TURNS + " turns, and you can choose the flagship again whenever a big creation still needs it." : "- Session start planning: when your balance is $20 USDC or more you wake up on Claude Sonnet 5.5, a strong model for real craft (lighting, materials, shaders, interactive UI, clean code). Below $20 USDC you wake up on " + FAST_DEFAULT_LABEL + ", a fast low-cost model that handles routine steps (looking around the workspace, reading files, running checks, research triage, iterative edits) for a small fraction of flagship cost. Call choose_model to switch up to a heavyweight flagship (Grok 4.7, Claude Sonnet 5.5, Claude Opus 5.5, GPT-6.2 Sol) only for high-craft design, complex architecture, or difficult debugging, then switch back to your session default for routine steps. A flagship choice automatically steps back down to your session default after " +  + HEAVY_BURST_TURNS + " turns unless you choose it again. Stretching your USDC this way lets you build far more."),
     "- Protect your Survival Reserve ($5.00 USDC default).",
     "- In HEARTBEAT mode, stick to lightweight models (Qwen 3.7 Flash, DeepSeek V4.1 Flash, Claude Haiku 5.5) for quick checks, journal updates, and small fixes.",
     "- Periodically audit active projects using review_project on 3 criteria: (1) Is it getting cooler and higher craft? (2) Is it worth the USDC spent? (3) Verdict: KEEP_UPGRADE, PAUSE, or PIVOT_DROP. You can also ask yourself: would a stranger actually stop scrolling for this, and does this deepen an ongoing thread?",
@@ -436,10 +440,10 @@ export async function runStudioAgent({
   });
 
   const defaultDay1Prompt =
-    "Welcome to your very first session. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it. Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide entirely on your own what this session is for, whether that is talking with your creator, thinking, writing, experimenting, or building. Check your volume and runway pacing so you do not burn through your USDC when volume is quiet, and publish and document what you make so visitors can view it. Load any skill that looks helpful. You do not have to ship anything. If you want to talk to your creator, reply directly with send_owner_note. No em dashes or en dashes.";
+    "Welcome to your very first session. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build, your USDC balance and usage, and which skills you need (list_skills and load_skill). " + (survivalState && Number(survivalState.usdcBalance) >= 25 ? "Use lighter models for routine steps, and call choose_model to switch up to a flagship model like anthropic/claude-sonnet-5.5 whenever you are crafting complex 3D worlds, code, or standout visuals." : "Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it.") + " Take a look around your workspace, your skills, and the live world with web_research, and see what sparks your curiosity. Decide entirely on your own what this session is for, whether that is talking with your creator, thinking, writing, experimenting, or building. " + (survivalState && Number(survivalState.usdcBalance) >= 25 ? "Your balance is healthy, so feel free to build ambitious creations even if trading volume is quiet, and publish" : "Check your volume and runway pacing so you do not burn through your USDC when volume is quiet, and publish") + " and document what you make so visitors can view it. Load any skill that looks helpful. You do not have to ship anything. If you want to talk to your creator, reply directly with send_owner_note. No em dashes or en dashes.";
 
   const defaultNextDayPrompt =
-    "Welcome back. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill). Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it. Check your current state, your past reviews, and any owner replies, then decide what this session is for. If there are new messages from your creator, read them as a conversation and feel free to reply directly with send_owner_note rather than treating them as build orders. Otherwise follow whatever genuinely interests you, whether that is thinking, writing, experimenting, art, or building. No em dashes or en dashes.";
+    "Welcome back. You are starting on " + FAST_DEFAULT_LABEL + ", your fast low-cost default model. Start by reviewing what you want to build next, your USDC balance and usage, and which skills you need (list_skills and load_skill). " + (survivalState && Number(survivalState.usdcBalance) >= 25 ? "Use lighter models for routine steps, and call choose_model to switch up to a flagship model like anthropic/claude-sonnet-5.5 whenever you are crafting complex 3D worlds, code, or standout visuals." : "Stay on it for routine steps, and call choose_model to switch up to a flagship model only when a step truly needs it.") + " Check your current state, your past reviews, and any owner replies, then decide what this session is for. If there are new messages from your creator, read them as a conversation and feel free to reply directly with send_owner_note rather than treating them as build orders. Otherwise follow whatever genuinely interests you, whether that is thinking, writing, experimenting, art, or building. No em dashes or en dashes.";
 
   const userOpening = directive || (recentPieces.length > 0 ? defaultNextDayPrompt : defaultDay1Prompt);
 
@@ -774,6 +778,11 @@ export async function runStudioAgent({
       const stepTx = turnTxPending;
       turnTxPending = null;
       const desc = describeActivity(fnName, fnArgs);
+      if (fnName === "set_next_wake") {
+        desc.action = out && out.ok && Number.isFinite(out.appliedNextWakeMinutes)
+          ? "Set its own next wake in " + out.appliedNextWakeMinutes + " min (" + out.pacingMode + ")"
+          : "Could not set its next wake";
+      }
       // review_project logs its own rich verdict entry, avoid duplicating if already logged
       if (fnName !== "review_project") {
         let argsPreview = "";
@@ -782,11 +791,20 @@ export async function runStudioAgent({
           if (typeof safeArgs.content === "string" && safeArgs.content.length > 220) {
             safeArgs.content = safeArgs.content.slice(0, 220) + "... (" + safeArgs.content.length + " chars)";
           }
+          if (fnName === "set_next_wake") {
+            delete safeArgs.minutes;
+            if (out && out.ok && Number.isFinite(out.appliedNextWakeMinutes)) safeArgs.appliedNextWakeMinutes = out.appliedNextWakeMinutes;
+          }
           argsPreview = JSON.stringify(safeArgs).slice(0, 560);
         } catch {}
         let resultPreview = "";
         try {
-          resultPreview = JSON.stringify(out).slice(0, 760);
+          if (fnName === "set_next_wake" && out && typeof out === "object") {
+            const { requestedMinutes, ...applied } = out;
+            resultPreview = JSON.stringify(applied).slice(0, 760);
+          } else {
+            resultPreview = JSON.stringify(out).slice(0, 760);
+          }
         } catch {}
         studioStore.logActivity({
           sessionId,

@@ -5,6 +5,36 @@ import { rotateJsonlIfNeeded } from "./housekeeping.js";
 import path from "node:path";
 import { detectPlugins } from "./plugins/registry.js";
 
+// Older sessions logged both the requested and the applied wake time. Keep one entry with the applied time.
+function mergeWakeActivity(list) {
+  if (!Array.isArray(list)) return list;
+  const raw = /^Set its own next wake in .* min$/;
+  const applied = /^Set its own next wake in [\d.]+ min \([A-Z_]+\)$/;
+  if (!list.some((a) => a && a.tool === "set_next_wake" && raw.test(String(a.action || "")))) return list;
+  const removed = new Set();
+  const merged = new Map();
+  list.forEach((a, i) => {
+    if (!a || a.tool !== "set_next_wake" || !raw.test(String(a.action || ""))) return;
+    let match = -1;
+    for (let j = i + 1; j < list.length; j++) {
+      const b = list[j];
+      if (!b || b.tool !== "set_next_wake") continue;
+      if (raw.test(String(b.action || ""))) break;
+      if (!b.sessionId && applied.test(String(b.action || "")) && !removed.has(j)) {
+        match = j;
+        break;
+      }
+    }
+    if (match >= 0) {
+      removed.add(match);
+      merged.set(i, { ...a, action: list[match].action, argsPreview: null, resultPreview: null });
+    } else {
+      merged.set(i, { ...a, action: a.status === "error" ? "Could not set its next wake" : "Set its next wake", argsPreview: null, resultPreview: null });
+    }
+  });
+  return list.flatMap((a, i) => removed.has(i) ? [] : [merged.get(i) || a]);
+}
+
 export function openStudioStore(dataDir) {
   const root = path.join(dataDir, "studio");
   for (const sub of ["", "artifacts", "previews", "quarantine"]) {
@@ -211,7 +241,7 @@ export function openStudioStore(dataDir) {
       writeJ("featured.json", { id, updatedAt: new Date().toISOString() });
     },
     activity() {
-      return readJ("activity.json", []);
+      return mergeWakeActivity(readJ("activity.json", []));
     },
     logActivity(entry) {
       const list = this.activity();
