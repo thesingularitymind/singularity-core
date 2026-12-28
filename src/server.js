@@ -148,7 +148,36 @@ async function onWakeTimer() {
   }
 }
 
+let wakeImmediatelyAfterRun = false;
+
+// Wake the Core right away (creator message or manual owner wake) instead of waiting out a sleep.
+function triggerImmediateWake(reason) {
+  try { clearNextWakeRequest(DATA_DIR); } catch {}
+  if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+  const alreadyRunning = schedule.running;
+  if (alreadyRunning) {
+    wakeImmediatelyAfterRun = true;
+  } else {
+    schedule.nextRunAt = new Date(Date.now() + 3000).toISOString();
+    schedule.wakeReason = "immediate wake (" + reason + ")";
+    wakeTimer = setTimeout(onWakeTimer, 3000);
+    wakeTimer.unref();
+  }
+  log("immediate wake requested (" + reason + ")" + (alreadyRunning ? ", session already running, will wake again right after it ends" : ", waking in 3s"));
+  return { alreadyRunning };
+}
+
 async function afterSession() {
+  if (wakeImmediatelyAfterRun) {
+    wakeImmediatelyAfterRun = false;
+    if (wakeTimer) { clearTimeout(wakeTimer); wakeTimer = null; }
+    schedule.nextRunAt = new Date(Date.now() + 5000).toISOString();
+    schedule.wakeReason = "immediate wake after current session";
+    wakeTimer = setTimeout(onWakeTimer, 5000);
+    wakeTimer.unref();
+    log("creator message arrived during the session, next wake in 5s");
+    return;
+  }
   if (!schedule.enabled) return;
   try {
     const plan = await planNextWake({ consumeRequest: true });
@@ -287,6 +316,12 @@ function startScheduler() {
   if (!schedule.enabled) { log("scheduler disabled (set MIND_SCHEDULE_ENABLED=1 to enable)"); return; }
   // Self-paced dynamic scheduler: the next wake is recomputed after every session from the
   // live USDC balance, coin volume, and any set_next_wake request from the Core.
+  let unreadCreatorMessages = 0;
+  try { unreadCreatorMessages = openOwnerNotes(DATA_DIR).ownerMessages({ unreadOnly: true, limit: 50 }).length; } catch {}
+  if (unreadCreatorMessages > 0 && !isAutonomousPaused()) {
+    scheduleNextWake({ delayMs: 10000 });
+    log("unread creator messages at startup (" + unreadCreatorMessages + "), waking in 10s");
+  } else
   if (staleInterrupted && !isAutonomousPaused()) {
     // The previous process died or was redeployed mid-session: resume shortly instead of waiting a full breather.
     scheduleNextWake({ delayMs: 20000 });
@@ -788,6 +823,13 @@ const server = http.createServer(async (req, res) => {
       return sendJson({ ok: true, count: notes.length, notes });
     }
 
+    if (p === "/api/mind/wake" && m === "POST") {
+      const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+      const wake = triggerImmediateWake("manual-owner-wake");
+      return sendJson({ ok: true, waking: true, alreadyRunning: wake.alreadyRunning });
+    }
+
     if ((p === "/api/mind/owner-messages" || p === "/api/mind/owner-notes/reply") && (m === "GET" || m === "POST")) {
       const auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
       if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
@@ -810,7 +852,8 @@ const server = http.createServer(async (req, res) => {
       }
       const saved = inbox.addOwnerMessage({ body: parsed.message ?? parsed.body, title: parsed.title });
       if (!saved.ok) return sendJson({ error: saved.error }, 400);
-      return sendJson({ ok: true, message: saved.message });
+      const wake = triggerImmediateWake("owner-message");
+      return sendJson({ ok: true, message: saved.message, waking: true, alreadyRunning: wake.alreadyRunning });
     }
 
     if (p === "/api/mind/admin/delete" && m === "POST") {
