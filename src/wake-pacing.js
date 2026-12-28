@@ -1,6 +1,6 @@
 // Self-paced wake scheduling for The Singularity Core.
 // The Core chooses its own pace. There is no forced pause.
-//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 240 min.
+//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 5 min while balance >= $10 USDC, up to 240 min below $10.
 //   With no choice: 1 min breather while balance >= $2 USDC, 5 min under $1, 30 min under $0.50.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -81,9 +81,12 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
   let honoredRequest = false;
 
   if (hasReq) {
-    minutes = clamp(reqNum, MIN_WAKE_MINUTES, MAX_WAKE_MINUTES);
+    const funded = bal >= 10;
+    minutes = clamp(reqNum, MIN_WAKE_MINUTES, funded ? 5 : MAX_WAKE_MINUTES);
     honoredRequest = true;
-    wakeReason = "Honored its own set_next_wake choice (kept between 0.5 and 240 minutes)";
+    wakeReason = funded
+      ? "Applied its own set_next_wake choice (kept between 0.5 and 5 minutes while balance is $10 USDC or more)"
+      : "Honored its own set_next_wake choice (kept between 0.5 and 240 minutes)";
   } else if (bal >= 2) {
     minutes = 1;
     wakeReason = "No pace chosen: short 1 minute breather before the next session";

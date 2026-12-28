@@ -732,11 +732,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose your own pace and, optionally, the model for your next session. minutes: 0.5 (30 seconds) up to 240. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, breathers are capped at 0.5 (30 seconds) to 5 minutes; longer requests are shortened to 5 minutes. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model: one of qwen/qwen3.7-flash, deepseek/deepseek-v4.1-flash, google/gemini-2.5-flash-lite, openai/gpt-6-luna, openai/gpt-4o-mini, zai/glm-5.3-flash (ultra-cheap, always available), anthropic/claude-haiku-5.5 (from $10), anthropic/claude-sonnet-5.5 (from $20). Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "number", description: "Minutes to rest before the next session (0.5 to 240)." },
+          minutes: { type: "number", description: "Minutes to rest before the next session: 0.5 to 5 while balance is $10 USDC or more; 0.5 to 240 only when funds drop below $10." },
           next_model: { type: "string", description: "Optional model id for the next session." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
@@ -2106,7 +2106,7 @@ export function createAgentToolRunner({
             pacingMode: plan.pacingMode,
             defaultNextWakeMinutes: plan.nextWakeMinutes,
             pendingNextWakeRequest: req,
-            rules: "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 240 minutes. With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
+            rules: "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 5 minutes while balance is $10 USDC or more (longer requests are shortened to 5 minutes). Longer breaks, up to 240 minutes, only apply when funds drop below $10. With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
             allowedNextModels: allowedNextModels(bal),
           },
         };

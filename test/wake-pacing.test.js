@@ -18,9 +18,12 @@ test("no forced pause: default breather is 1 minute at $2 or more", () => {
   assert.equal(computeNextWakeDelay({ balanceUsd: 0.3 }).nextWakeMinutes, 30);
 });
 
-test("its own set_next_wake choice is honored from 0.5 to 240 at any balance", () => {
+test("its own set_next_wake choice is capped at 5 minutes when funded and up to 240 below $10", () => {
   assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 0.5 }).nextWakeMinutes, 0.5);
-  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 60 }).nextWakeMinutes, 60);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 60 }).nextWakeMinutes, 5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 10, requestedMinutes: 30 }).nextWakeMinutes, 5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 40, requestedMinutes: 0.1 }).nextWakeMinutes, 0.5);
+  assert.equal(computeNextWakeDelay({ balanceUsd: 9.99, requestedMinutes: 60 }).nextWakeMinutes, 60);
   assert.equal(computeNextWakeDelay({ balanceUsd: 4, requestedMinutes: 0.1 }).nextWakeMinutes, 0.5);
   assert.equal(computeNextWakeDelay({ balanceUsd: 4, requestedMinutes: 1000 }).nextWakeMinutes, 240);
   assert.equal(computeNextWakeDelay({ balanceUsd: 8, requestedMinutes: 3 }).nextWakeMinutes, 3);
