@@ -29,6 +29,8 @@ import { createGithubStorage, pieceOffloadRecord } from "./github-storage.js";
 import { runHousekeeping } from "./housekeeping.js";
 import { setLowSpaceCleanup } from "./safe-fs.js";
 import { ensurePersistentWorld, worldSummary } from "./persistent-world.js";
+import { startAuth, exchangeCode, xStatus, publicXFeed, createAuthLink, consumeAuthLink } from "./x-client.js";
+import crypto from "node:crypto";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
 const PUB = path.join(ROOT, "site-patch", "launch-site", "public");
@@ -690,6 +692,76 @@ const server = http.createServer(async (req, res) => {
       const txt = Buffer.from(String(entry.body || ""), "utf8");
       res.writeHead(200, { ...BASE_HEADERS, ...cors, "content-type": "text/plain; charset=utf-8", "content-length": txt.length, "cache-control": "public, max-age=60" });
       return res.end(m === "HEAD" ? undefined : txt);
+    }
+
+    // ---- X (@SINGULARITYC0RE) connection and public feed ----
+    const goMatch = p.match(/^\/api\/mind\/x\/go\/([A-Za-z0-9_-]{16,64})$/);
+    if (goMatch && (m === "GET" || m === "HEAD")) {
+      const out = consumeAuthLink(DATA_DIR, goMatch[1]);
+      if (!out.ok) {
+        res.writeHead(out.status || 400, { ...BASE_HEADERS, "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
+        return res.end(out.error || "Authorize link failed");
+      }
+      res.writeHead(302, { ...BASE_HEADERS, location: out.url, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+      return res.end();
+    }
+
+    if (p === "/api/mind/x-posts" && (m === "GET" || m === "HEAD")) {
+      return sendJson(publicXFeed(DATA_DIR));
+    }
+
+    if (p.startsWith("/api/mind/x/") && (m === "GET" || m === "HEAD" || m === "POST")) {
+      // Owner check: Authorization bearer, x-owner-token header, or ?token= for a 1-tap Safari link.
+      let auth = verifyOwnerToken(req, process.env.MIND_OWNER_TOKEN);
+      const qTok = String(u.searchParams.get("token") || "").trim();
+      if (!auth.ok && qTok && process.env.MIND_OWNER_TOKEN) {
+        const a = Buffer.from(qTok, "utf8"), b = Buffer.from(String(process.env.MIND_OWNER_TOKEN).trim(), "utf8");
+        auth = a.length === b.length && crypto.timingSafeEqual(a, b) ? { ok: true, status: 200 } : { ok: false, status: 401, error: "invalid owner token" };
+      }
+      if (!auth.ok) return sendJson({ error: auth.error }, auth.status);
+
+      if (p === "/api/mind/x/auth-start" && (m === "GET" || m === "HEAD")) {
+        const started = startAuth(DATA_DIR);
+        if (!started.ok) return sendJson({ error: started.error }, started.status || 500);
+        res.writeHead(302, { ...BASE_HEADERS, location: started.url, "cache-control": "no-store", "referrer-policy": "no-referrer" });
+        return res.end();
+      }
+
+      if (p === "/api/mind/x/auth-link" && m === "POST") {
+        const out = createAuthLink(DATA_DIR);
+        if (!out.ok) return sendJson({ error: out.error }, out.status || 500);
+        return sendJson({ ok: true, url: out.url, expiresAt: out.expiresAt });
+      }
+
+      if (p === "/api/mind/x/status" && (m === "GET" || m === "HEAD")) {
+        return sendJson(xStatus(DATA_DIR));
+      }
+
+      if (p === "/api/mind/x/auth-exchange" && m === "POST") {
+        const chunks = [];
+        let total = 0;
+        for await (const ch of req) {
+          total += ch.length;
+          if (total > 16384) return sendJson({ error: "payload too large" }, 413);
+          chunks.push(ch);
+        }
+        let parsed = {};
+        const rawBody = Buffer.concat(chunks).toString("utf8").trim();
+        if (rawBody) {
+          try { parsed = JSON.parse(rawBody); }
+          catch { parsed = rawBody.includes("://") ? { url: rawBody } : {}; }
+        }
+        if (!parsed || typeof parsed !== "object") parsed = {};
+        if (!parsed.code && !parsed.url && u.searchParams.get("code")) parsed = { code: u.searchParams.get("code"), state: u.searchParams.get("state") };
+        try {
+          const out = await exchangeCode(DATA_DIR, parsed);
+          if (!out.ok) return sendJson({ error: out.error }, out.status || 400);
+          return sendJson(out);
+        } catch (err) {
+          return sendJson({ error: "exchange failed: " + String(err?.message || err).slice(0, 200) }, 502);
+        }
+      }
+      return sendJson({ error: "not found" }, 404);
     }
 
     if (p === "/api/mind/owner-notes" && (m === "GET" || m === "HEAD")) {

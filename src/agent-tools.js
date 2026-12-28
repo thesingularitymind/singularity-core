@@ -25,6 +25,7 @@ import { recall, readNotebook, updateNotebook } from "./memory-index.js";
 import { ensurePersistentWorld, listWorldFiles, readWorldFile, writeWorldFile, updateWorldState, worldSummary, publishWorld, readWorldState } from "./persistent-world.js";
 import { generateMedia, listMediaModels, imageRequestBody, videoRequestBody, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from "./x402-media.js";
 import { mirrorPublishedPiece, ensurePublishCover } from "./publish-mirror.js";
+import { X_TOOL_DEFINITIONS, runXTool } from "./x-client.js";
 
 const BLOCKED_CMD_PATTERNS = [
   /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
@@ -950,6 +951,7 @@ export const TOOL_DEFINITIONS = [
       },
     },
   },
+  ...X_TOOL_DEFINITIONS,
 ];
 
 const LIGHT_BLOCKED_TOOLS = new Set(["generate_image", "generate_video", "generate_3d_model", "generate_skybox", "build_roblox_game", "blender_run"]);
@@ -2257,6 +2259,8 @@ export function createAgentToolRunner({
         studioStore.logActivity({ action: "Generated " + kind + " with " + body.model + " via BlockRun x402 (" + gen.paidUsdc + " USDC)", tool: name, plugin: "BlockRun x402", status: "done" });
         return { ok: true, paid: true, paidUsdc: gen.paidUsdc, model: body.model, project: projSlug, path: projSlug + "/assets/" + safeFile, bytes: gen.buffer.length, contentType: gen.contentType, sourceUrl: gen.sourceUrl };
       }
+
+      if (name.startsWith("x_") && X_TOOL_DEFINITIONS.some((d) => d.function.name === name)) return runXTool(dataDir, name, args);
 
       return { ok: false, error: `Unknown tool: ${name}` };
     } catch (err) {
