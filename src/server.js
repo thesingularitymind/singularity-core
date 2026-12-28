@@ -29,7 +29,7 @@ import { createGithubStorage, pieceOffloadRecord } from "./github-storage.js";
 import { runHousekeeping } from "./housekeeping.js";
 import { setLowSpaceCleanup } from "./safe-fs.js";
 import { ensurePersistentWorld, worldSummary } from "./persistent-world.js";
-import { startAuth, exchangeCode, xStatus, publicXFeed, createAuthLink, consumeAuthLink } from "./x-client.js";
+import { startAuth, exchangeCode, xStatus, publicXFeed, createAuthLink, consumeAuthLink, configureX } from "./x-client.js";
 import crypto from "node:crypto";
 
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -731,6 +731,22 @@ const server = http.createServer(async (req, res) => {
         const out = createAuthLink(DATA_DIR);
         if (!out.ok) return sendJson({ error: out.error }, out.status || 500);
         return sendJson({ ok: true, url: out.url, expiresAt: out.expiresAt });
+      }
+
+      if (p === "/api/mind/x/configure" && m === "POST") {
+        const chunks = [];
+        let total = 0;
+        for await (const ch of req) {
+          total += ch.length;
+          if (total > 16384) return sendJson({ error: "payload too large" }, 413);
+          chunks.push(ch);
+        }
+        let parsed = {};
+        try { parsed = chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}; }
+        catch { return sendJson({ error: "invalid json" }, 400); }
+        const out = configureX(DATA_DIR, parsed);
+        if (!out.ok) return sendJson({ error: out.error }, out.status || 400);
+        return sendJson(out);
       }
 
       if (p === "/api/mind/x/status" && (m === "GET" || m === "HEAD")) {

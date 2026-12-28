@@ -6,7 +6,7 @@
 //   /data/x-auth.json   tokens + pending PKCE verifier (private, never served)
 //   /data/x-posts.json  every successful post, quote and reply (public feed source, $0 API cost)
 // This module only ever adds those two files. It never touches or resets any other /data content.
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, statSync, chmodSync } from "node:fs";
 import crypto from "node:crypto";
 import path from "node:path";
 
@@ -19,14 +19,44 @@ const PENDING_TTL_MS = 30 * 60 * 1000;
 // Runaway bug-loop fuse only. Not a daily cap on the Core's voice.
 export const FUSE = { burstMax: 5, burstWindowMs: 10 * 60 * 1000, duplicateWindowMs: 24 * 60 * 60 * 1000, dayMax: 60, dayWindowMs: 24 * 60 * 60 * 1000 };
 
-export function xConfig(env = process.env) {
+export function xConfig(env = process.env, dataDir = null) {
+  // Stored config in /data/x-auth.json is the fallback. process.env.CORE_X_* wins when set.
+  let stored = {};
+  if (dataDir) { const a = readAuth(dataDir); if (a && typeof a.config === "object" && a.config) stored = a.config; }
+  const pick = (e, s, d = "") => { const ev = String(e || "").trim(); if (ev) return ev; const sv = String(s ?? "").trim(); return sv || d; };
+  const envFlag = String(env.CORE_X_ENABLED || "").trim();
+  const off = (v) => v === false || /^(false|0|off|no)$/i.test(String(v ?? "").trim());
   return {
-    clientId: String(env.CORE_X_CLIENT_ID || "").trim(),
-    clientSecret: String(env.CORE_X_CLIENT_SECRET || "").trim(),
-    redirectUri: String(env.CORE_X_REDIRECT_URI || "https://singularityonsol.com/").trim(),
-    handle: String(env.CORE_X_HANDLE || "SINGULARITYC0RE").trim().replace(/^@/, ""),
-    killSwitch: /^(false|0|off|no)$/i.test(String(env.CORE_X_ENABLED || "").trim()),
+    clientId: pick(env.CORE_X_CLIENT_ID, stored.clientId),
+    clientSecret: pick(env.CORE_X_CLIENT_SECRET, stored.clientSecret),
+    redirectUri: pick(env.CORE_X_REDIRECT_URI, stored.redirectUri, "https://singularityonsol.com/"),
+    handle: pick(env.CORE_X_HANDLE, stored.handle, "SINGULARITYC0RE").replace(/^@/, ""),
+    killSwitch: off(envFlag) || off(stored.enabled),
   };
+}
+
+// Owner-only: store X app credentials/settings on the persistent /data volume.
+export function configureX(dataDir, body = {}, env = process.env) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return { ok: false, status: 400, error: "body must be a JSON object" };
+  const auth = readAuth(dataDir);
+  const cfg = auth.config && typeof auth.config === "object" ? { ...auth.config } : {};
+  for (const k of ["clientId", "clientSecret", "redirectUri", "handle"]) {
+    if (body[k] === undefined) continue;
+    if (typeof body[k] !== "string" || !body[k].trim()) return { ok: false, status: 400, error: k + " must be a non-empty string" };
+    cfg[k] = body[k].trim();
+  }
+  if (cfg.redirectUri && !/^https:\/\//i.test(cfg.redirectUri)) return { ok: false, status: 400, error: "redirectUri must be https" };
+  if (cfg.handle) cfg.handle = cfg.handle.replace(/^@/, "");
+  if (body.enabled !== undefined) {
+    if (typeof body.enabled === "boolean") cfg.enabled = body.enabled;
+    else if (/^(true|false|1|0)$/i.test(String(body.enabled).trim())) cfg.enabled = /^(true|1)$/i.test(String(body.enabled).trim());
+    else return { ok: false, status: 400, error: "enabled must be true or false" };
+  }
+  auth.config = cfg;
+  saveAuth(dataDir, auth);
+  try { chmodSync(authFile(dataDir), 0o600); } catch {}
+  const c = xConfig(env, dataDir);
+  return { ok: true, configured: Boolean(c.clientId), enabled: Boolean(c.clientId) && !c.killSwitch, handle: c.handle, redirectUri: c.redirectUri };
 }
 
 function authFile(dataDir) { return path.join(dataDir, "x-auth.json"); }
@@ -42,6 +72,7 @@ function atomicWriteJson(file, obj) {
   const tmp = file + ".tmp-" + process.pid + "-" + crypto.randomBytes(3).toString("hex");
   writeFileSync(tmp, JSON.stringify(obj, null, 2), { mode: 0o600 });
   renameSync(tmp, file);
+  try { chmodSync(file, 0o600); } catch {}
 }
 
 export function readAuth(dataDir) { const a = readJson(authFile(dataDir), {}); return a && typeof a === "object" ? a : {}; }
@@ -83,7 +114,7 @@ function hashNonce(n) { return crypto.createHash("sha256").update(String(n)).dig
 
 // Owner-only: mint a single-use link so the owner token never appears in a URL.
 export function createAuthLink(dataDir, env = process.env) {
-  const cfg = xConfig(env);
+  const cfg = xConfig(env, dataDir);
   if (!cfg.clientId) return { ok: false, status: 503, error: "CORE_X_CLIENT_ID is not configured" };
   const nonce = b64url(crypto.randomBytes(24));
   const auth = readAuth(dataDir);
@@ -106,7 +137,7 @@ export function consumeAuthLink(dataDir, nonce, env = process.env) {
 }
 
 export function startAuth(dataDir, env = process.env) {
-  const cfg = xConfig(env);
+  const cfg = xConfig(env, dataDir);
   if (!cfg.clientId) return { ok: false, status: 503, error: "CORE_X_CLIENT_ID is not configured" };
   const pkce = createPkce();
   const auth = readAuth(dataDir);
@@ -168,7 +199,7 @@ function applyTokenResponse(auth, json) {
 }
 
 export async function exchangeCode(dataDir, body, { env = process.env, fetchImpl = fetch } = {}) {
-  const cfg = xConfig(env);
+  const cfg = xConfig(env, dataDir);
   if (!cfg.clientId) return { ok: false, status: 503, error: "CORE_X_CLIENT_ID is not configured" };
   const parsed = parseExchangeInput(body);
   if (parsed.error) return { ok: false, status: 400, error: parsed.error };
@@ -200,7 +231,7 @@ export async function exchangeCode(dataDir, body, { env = process.env, fetchImpl
 
 let refreshInFlight = null;
 export async function getAccessToken(dataDir, { env = process.env, fetchImpl = fetch, force = false } = {}) {
-  const cfg = xConfig(env);
+  const cfg = xConfig(env, dataDir);
   const auth = readAuth(dataDir);
   if (!auth.access_token && !auth.refresh_token) return { ok: false, error: "X is not connected yet" };
   const exp = Date.parse(auth.expires_at || 0) || 0;
@@ -223,12 +254,12 @@ export async function getAccessToken(dataDir, { env = process.env, fetchImpl = f
 }
 
 export function xStatus(dataDir, env = process.env) {
-  const cfg = xConfig(env);
+  const cfg = xConfig(env, dataDir);
   const auth = readAuth(dataDir);
   const posts = readXPosts(dataDir);
   const connected = Boolean(auth.refresh_token || auth.access_token) && Boolean(auth.userId);
   return {
-    enabled: connected && !cfg.killSwitch,
+    enabled: Boolean(cfg.clientId) && !cfg.killSwitch,
     killSwitch: cfg.killSwitch,
     connected,
     configured: Boolean(cfg.clientId),
