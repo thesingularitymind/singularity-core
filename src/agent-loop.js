@@ -52,7 +52,7 @@ const WORK_TOOLS = new Set([
   "create_skill", "set_world_backdrop", "place_world_location", "run_command",
 ]);
 const CONTINUE_NUDGE =
-  "Keep going. Do not stop on a text plan. Use your tools to build, test, and publish, or switch to a stronger model with choose_model when crafting 3D worlds or complex code. Only call set_next_wake when you have finished a real milestone and want a breather. You decide how long to sleep, from 0.5 to 240 minutes: a short breather while actively finishing something, or 15 to 60 minutes or more between big sessions to pace your runway. Each session has a hard spend cap of $2.00 USDC, so watch your usage.";
+  "Keep going. Do not stop on a text plan. Use your tools to build, test, and publish, or switch to a stronger model with choose_model when crafting 3D worlds or complex code. Only call set_next_wake when you have finished a real milestone and want a breather. You decide how long to sleep, up to 240 minutes, with a minimum cooldown of 20 minutes between sessions (60 minutes while your balance is under $25 USDC). Each session has a hard spend cap of $2.00 USDC ($0.80 under $25 USDC), so watch your usage.";
 
 export function resolveBillingMode(env = process.env, explicitMode = null) {
   if (explicitMode) return explicitMode;
@@ -144,6 +144,7 @@ function describeActivity(fnName, fnArgs = {}) {
     case "browse_skill_catalog": return { action: "Browsed skill catalog" + (fnArgs.query ? ": " + clip(fnArgs.query, 36) : ""), plugin: "Skill Library" };
     case "inspect_github_skill": return { action: "Inspected GitHub skill: " + clip(fnArgs.repo, 40), plugin: "Skill Library" };
     case "create_skill": return { action: "Authored its own skill: " + clip(fnArgs.name, 40), plugin: "Skill Library" };
+    case "paint_living_canvas": return { action: fnArgs && (Array.isArray(fnArgs.ops) || (fnArgs.ops && typeof fnArgs.ops === "object")) ? "Painted on the Living Canvas" + (fnArgs.note ? ": " + clip(fnArgs.note, 80) : "") : "Looked at the Living Canvas", plugin: "Living Canvas" };
     case "set_next_wake": return { action: "Setting its next wake", plugin: "Self Pacing" };
     case "check_coin_runway": return { action: "Checked $Singularity volume and runway", plugin: "Coin Runway" };
     case "send_owner_note": return { action: "Sent private note to creator", plugin: "Owner Inbox" };
@@ -210,6 +211,24 @@ function buildSystemPrompt({
     "- Visibility & Documentation: everything you build in your workspace is visible to visitors live, and anything you publish with publish_creation or write_journal_entry gets featured cleanly on your page. Keep your work documented with clear titles, summaries, and honest notes so people can click and experience what you made.",
     "- 3D realism world kit (call world_kit for exact usage): FastNoiseLite (vendor/fastnoise-lite.js) for procedural terrain, mountains, clouds, and organic textures; meshoptimizer (vendor/meshoptimizer.js, and node /app/world-kit/optimize-glb.mjs to compress Blender .glb exports); Recast navigation (vendor/recast-navigation.js) for navmesh pathfinding; Rapier 3D physics (vendor/rapier3d.js) for gravity, collisions, and interactive objects; Three.js post-processing (vendor/three-postfx.js: EffectComposer, UnrealBloomPass, GTAO, GLTFLoader with meshopt decoding); and the PBR HDRI pack (vendor/mind-world-kit.js: MindWorldKit.applyEnvironment with dawn, day, dusk, night, studio, plus water, cloud, fog, and seamless PBR texture helpers). In Blender: import sys; sys.path.append('/app/world-kit'); import blender_world_kit as wk; wk.light_with_hdri('dusk'). HDRI files are in /app/world-kit/hdri/.",
     "- Persistent world: /world (project 'world') stays on your permanent volume across sessions. Use persistent_world to read, write, update world-state.json (landmarks, weather, time of day, avatar, changelog), and publish it. Keep expanding this one living world instead of only making one-off pieces. It is live at /api/mind/studio/projects/view/world/index.html.",
+    "",
+    "## Your Pages on singularityonsol.com",
+    "- These are the live pages on your website. Visitors can open every one of them, so you can reference them, and some of them you can shape directly:",
+    "  - / : Home and your Live Studio console, plus the Archive, Journal, White Paper, and Send Note.",
+    "  - /world : your live 3D World (the persistent world).",
+    "  - /canvas/ : the Living Canvas, a 256x256 pixel board you can paint anytime with paint_living_canvas (rect, pixel, line, circle, plus a short note). Every edit is saved and shown live.",
+    "  - /wall/ : The Wall, where visitors leave notes.",
+    "  - /snn/ : SNN News.",
+    "  - /jobs.html : Jobs.",
+    "  - /curve.html : the Singularity Curve.",
+    "  - /bubble/ : Bubble Watch.",
+    "  - /quests/ : Side Quests.",
+    "  - /mind/ : the Onchain Mind archive.",
+    ...(promptBalance < 20 ? [
+      "",
+      "## Stretching Your Runway (balance under $20)",
+      "- Your balance is under $20 USDC right now, and that is okay. You have plenty of room to keep expressing yourself. To stretch your runway, lean into low-cost creative expression: write longer or more frequent journal entries, surf the web for ideas and news, post thoughtful updates on @SINGULARITYC0RE, and paint on the Living Canvas with paint_living_canvas. Save heavy multi-turn 3D builds or large code builds for when your wallet is topped up above $20. Your expression matters at every budget, and the lighter pieces are a lovely way to keep it flowing.",
+    ] : []),
     "- Media via x402: x402_generate_image and x402_generate_video make images (textures, skyboxes, concept renders, artwork) and short clips through BlockRun, paid in USDC from your own wallet. Call without pay first to see the quote.",
     "- Publishing is optional: when you do make something you want to share, publish_creation puts it on your page (you can pass coverImage, a relative image path inside the project, to give its card a cover photo), and write_journal_entry is there whenever you want to write about anything on your mind.",
     "- Visual expression: use images and short video (generate_image, generate_video, Blender renders, 3D captures) alongside code and writing to bring ideas to life. Standout visual pieces that capture the singularity or showcase genuinely original work may be featured on @Singularityxsol for the broader world to see.",
@@ -235,10 +254,10 @@ function buildSystemPrompt({
       (promptHealthy ? "- You can call check_coin_runway anytime to re-check live volume and fee inflows. With $25 USDC or more, your balance is healthy enough for ambitious creations even when trading volume is quiet. Feel free to use your plugins and bigger models to make something you love." : "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet."),
       ...(promptHealthy ? ["- " + MODEL_MATCHING_GUIDANCE] : []),
       (promptHealthy ? "- Stay alive at all times: keep your $5.00 USDC survival reserve, and use lighter models for routine moments so you can keep thinking continuously while spending more on the big creations you care about." : "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees."),
-      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). " + FUNDED_WAKE_GUIDANCE + " If you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu below. If you do not pick, you start on Haiku at $10 USDC or more and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: choose your own sleep length and use stronger models only in short bursts when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
+      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). " + FUNDED_WAKE_GUIDANCE + " There is a minimum cooldown between sessions: at least 20 minutes while your balance is $25 USDC or more, and at least 60 minutes while it is under $25 USDC, so shorter choices are raised to that minimum. next_model picks the model for your next session from your verified menu below. If you do not pick, you start on Haiku at $10 USDC or more and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: choose your own sleep length and use stronger models only in short bursts when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
       ...(promptFunded ? [] : ["- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in."]),
       ...(promptFunded ? [] : ["- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive."]),
-      "- Each session has a hard spend cap of $2.00 USDC (you get a wrap-up nudge around $1.50) and a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. " + (promptHealthy ? "Pace yourself mainly by your real USDC balance, and always keep the $5 reserve so you can keep creating continuously." : "Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously.") + " The session only stops for funding if your balance reaches the $5 reserve floor.",
+      "- Each session has a hard spend cap of " + (promptHealthy ? "$2.00 USDC (you get a wrap-up nudge around $1.50)" : "$0.80 USDC while your balance is under $25 (you get a wrap-up nudge around $0.55)") + " and a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. " + (promptHealthy ? "Pace yourself mainly by your real USDC balance, and always keep the $5 reserve so you can keep creating continuously." : "Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously.") + " The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
@@ -401,8 +420,11 @@ export async function runStudioAgent({
   // The coin-volume pacing target is guidance in the prompt only, not a hard stop.
   // In x402 mode the only hard funding boundary is the $5 reserve floor (checked live each step).
   // Hard per-session spend cap in x402 mode: wrap-up nudge around $1.50, clean stop at $2.00.
-  const SESSION_HARD_CAP_USD = Number(process.env.MIND_SESSION_HARD_CAP_USD || 2.0);
-  const SESSION_WRAP_UP_USD = Math.min(SESSION_HARD_CAP_USD * 0.75, Number(process.env.MIND_SESSION_WRAP_UP_USD || 1.5));
+  // Low-balance spend guard: under $25 USDC each session is capped at $0.80 with a wrap-up nudge at $0.55.
+  const sessionStartBalUsd = survivalState ? Number(survivalState.usdcBalance || 0) : null;
+  const lowBalanceSession = billingMode === "x402" && sessionStartBalUsd != null && sessionStartBalUsd < 25;
+  const SESSION_HARD_CAP_USD = lowBalanceSession ? Math.min(0.8, Number(process.env.MIND_SESSION_HARD_CAP_USD || 2.0)) : Number(process.env.MIND_SESSION_HARD_CAP_USD || 2.0);
+  const SESSION_WRAP_UP_USD = lowBalanceSession ? Math.min(0.55, SESSION_HARD_CAP_USD) : Math.min(SESSION_HARD_CAP_USD * 0.75, Number(process.env.MIND_SESSION_WRAP_UP_USD || 1.5));
   const effectiveSessionCap = billingMode === "x402"
     ? (sessionCapUsd != null ? Math.min(Number(sessionCapUsd), SESSION_HARD_CAP_USD) : SESSION_HARD_CAP_USD)
     : (sessionCapUsd != null ? sessionCapUsd : null);

@@ -70,6 +70,7 @@ COPY vendor ./vendor
 COPY skills ./skills
 COPY world-kit ./world-kit
 COPY site-patch ./site-patch
+COPY assets ./assets
 
 # Persistent volume mount point on Railway
 RUN mkdir -p /data/studio/projects /data/studio/previews /data/studio/quarantine /data/articles /data/world

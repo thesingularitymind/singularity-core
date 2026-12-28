@@ -1,6 +1,7 @@
 // Self-paced wake scheduling for The Singularity Core.
 // The Core chooses its own pace. There is no forced pause.
-//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 240 min at any balance.
+//   Its own set_next_wake choice is honored up to 240 min, with a minimum autonomous cooldown:
+//   at least 20 min while balance >= $25 USDC, and at least 60 min while balance < $25 USDC.
 //   With no choice: 1 min breather while balance >= $2 USDC, 5 min under $1, 30 min under $0.50.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -37,6 +38,14 @@ export const MODEL_MENU = [
 ];
 export const CHEAP_MODEL_IDS = MODEL_MENU.filter((m) => m.tier === "cheap").map((m) => m.id);
 export const MIN_WAKE_MINUTES = 0.5;
+// Minimum autonomous cooldown between sessions (spend guard).
+export const COOLDOWN_HEALTHY_MIN_MINUTES = 20;
+export const COOLDOWN_LOW_MIN_MINUTES = 60;
+export const COOLDOWN_LOW_BELOW_USD = 25;
+export function minWakeCooldownMinutes(balanceUsd) {
+  const bal = Number(balanceUsd);
+  return Number.isFinite(bal) && bal >= COOLDOWN_LOW_BELOW_USD ? COOLDOWN_HEALTHY_MIN_MINUTES : COOLDOWN_LOW_MIN_MINUTES;
+}
 export const MAX_WAKE_MINUTES = 240;
 export const FLAGSHIP_MIN_USD = 20;
 export const MID_MIN_USD = 10;
@@ -115,6 +124,13 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
     minutes = 30;
     wakeReason = "No pace chosen: balance under $0.50 USDC, 30 minute breather so it never runs to $0.00";
   }
+  const cooldownFloor = minWakeCooldownMinutes(bal);
+  let cooldownApplied = false;
+  if (minutes < cooldownFloor) {
+    minutes = cooldownFloor;
+    cooldownApplied = true;
+    wakeReason = (hasReq ? "Asked for " + reqNum + " min, raised to" : "Raised to") + " the minimum " + cooldownFloor + " minute cooldown between sessions" + (cooldownFloor === COOLDOWN_LOW_MIN_MINUTES ? " while balance is under $25 USDC" : "");
+  }
   minutes = Math.round(minutes * 100) / 100;
   return {
     pacingMode: mode,
@@ -125,6 +141,8 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
     volumeRegime: String(volumeRegime || "QUIET").toUpperCase(),
     requestedMinutes: hasReq ? reqNum : null,
     honoredRequest,
+    cooldownApplied,
+    minCooldownMinutes: cooldownFloor,
     lightOnly: mode !== PACING.ACTIVE,
     defaultModel: defaultModelForBalance(bal),
   };

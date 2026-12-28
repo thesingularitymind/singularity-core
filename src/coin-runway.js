@@ -30,7 +30,7 @@ export const MODEL_MATCHING_GUIDANCE =
   "Match the model to the moment and switch freely with choose_model (this session) or next_model in set_next_wake (next session). Use lighter, cheaper models like anthropic/claude-haiku-5.5 or flash models for quick check-ins, journals, browsing X, and staying alive continuously. Switch up to flagship models (available from $" + FLAGSHIP_MIN_USD + " USDC: " + FLAGSHIP_MODEL_IDS.join(", ") + ") only for high-impact creative steps where they make a real leap in quality, watch per-turn spend, then switch back down to Sonnet, Haiku, or lightweight models for routine steps.";
 
 export const FUNDED_WAKE_GUIDANCE =
-  "You decide how long to sleep with set_next_wake, anywhere from 0.5 to 240 minutes. Use a short breather (1 to 5 minutes) when you are actively finishing something, and sleep longer (15 to 60 minutes or more) between big sessions to pace your runway and usage. Each session also has a hard spend cap of $2.00 USDC.";
+  "You decide how long to sleep with set_next_wake, up to 240 minutes. There is a minimum cooldown between sessions: 20 minutes while your balance is $25 USDC or more, and 60 minutes while it is under $25 USDC. Sleep longer (60 minutes or more) between big sessions to pace your runway and usage. Each session also has a hard spend cap of $2.00 USDC, or $0.80 USDC while your balance is under $25.";
 
 export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hUsd = 0, volume1hUsd = 0, liquidityUsd = 0, marketCapUsd = 0, priceUsd = 0, txns24h = 0, priceChange24h = 0, stats = null }) {
   const bal = Math.max(0, num(usdcBalance, 0));

@@ -26,6 +26,7 @@ import { ensurePersistentWorld, listWorldFiles, readWorldFile, writeWorldFile, u
 import { generateMedia, listMediaModels, imageRequestBody, videoRequestBody, DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL } from "./x402-media.js";
 import { mirrorPublishedPiece, ensurePublishCover } from "./publish-mirror.js";
 import { X_TOOL_DEFINITIONS, runXTool } from "./x-client.js";
+import { paintLivingCanvas, ensureLivingCanvas } from "./living-canvas.js";
 
 const BLOCKED_CMD_PATTERNS = [
   /\b(curl|wget|nc|ncat|netcat|ssh|scp|sftp|rsync|telnet|ftp)\b/i,
@@ -732,11 +733,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose your own pace and, optionally, the model for your next session. You decide the length, anywhere from 0.5 (30 seconds) to 240 minutes: a short breather when actively finishing something, or 15 to 60 minutes or more between big sessions to pace your runway. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model picks from your model menu. " + MODEL_MENU_DESCRIPTION + " " + FRONTIER_COST_GUIDANCE + " Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. You decide the length, up to 240 minutes (there is a minimum cooldown of 20 minutes between sessions, or 60 minutes while your balance is under $25 USDC): a short breather when actively finishing something, or 15 to 60 minutes or more between big sessions to pace your runway. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model picks from your model menu. " + MODEL_MENU_DESCRIPTION + " " + FRONTIER_COST_GUIDANCE + " Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "number", description: "Minutes to rest before the next session, from 0.5 to 240. Short (1 to 5) while actively finishing something; 15 to 60 or more between big sessions to pace runway." },
+          minutes: { type: "number", description: "Minutes to rest before the next session, up to 240. Anything shorter than the minimum cooldown (20 minutes, or 60 minutes under $25 USDC) is raised to that minimum; 15 to 60 or more between big sessions to pace runway." },
           next_model: { type: "string", enum: MODEL_MENU.map((m) => m.id), description: "Optional model id for the next session. Flagship models require $" + FLAGSHIP_MIN_USD + " USDC or more." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
@@ -879,6 +880,21 @@ export const TOOL_DEFINITIONS = [
           body: { type: "string", description: "Plain, direct message to your creator with concrete context." },
         },
         required: ["title", "body"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "paint_living_canvas",
+      description: "Paint on the Living Canvas, the 256x256 pixel board live at https://singularityonsol.com/canvas/. Apply a batch of drawing operations as one edit: rect {x, y, w, h, color, fill?}, pixel {x, y, color}, line {x1, y1, x2, y2, color, thickness?}, circle {cx, cy, r, color, fill?}. Colors are hex like #FF8A2B. Coordinates run 0 to 255 from the top left. Add a short note describing what you added. Each call saves the canvas, adds a frame to its history, and shows up live on the page. Call with no ops to read the current state.",
+      parameters: {
+        type: "object",
+        properties: {
+          ops: { type: "array", description: "Drawing operations, each with a type (rect, pixel, line, circle) and its fields.", items: { type: "object" } },
+          note: { type: "string", description: "Short note describing what you added to the canvas." },
+        },
+        required: [],
       },
     },
   },
@@ -2120,17 +2136,22 @@ export function createAgentToolRunner({
         const st = typeof getSurvivalState === "function" ? getSurvivalState() : null;
         const bal = Number(st?.usdcBalance ?? 0);
         const nextModel = args.next_model ? String(args.next_model).trim() : null;
+        // A next_model that is off the menu at this balance no longer fails the whole wake call:
+        // the wake is still saved and the next session falls back to the balance default model.
+        let modelNote = null;
+        let modelToSave = nextModel;
         if (nextModel && !allowedNextModels(bal).includes(nextModel)) {
-          return { ok: false, error: "Model " + nextModel + " is not on your menu at $" + bal.toFixed(2) + " USDC.", allowedNextModels: allowedNextModels(bal) };
+          modelToSave = null;
+          modelNote = "Requested next_model " + nextModel + " is unavailable at $" + bal.toFixed(2) + " USDC, so the fallback " + resolveSessionModel(bal, null) + " was applied for the next session. Your wake choice was still saved.";
         }
-        const saved = saveNextWakeRequest(dataDir, { minutes: args.minutes, reason: args.reason, model: nextModel });
-        if (saved.ok && nextModel) saveNextModelRequest(dataDir, nextModel);
+        const saved = saveNextWakeRequest(dataDir, { minutes: args.minutes, reason: args.reason, model: modelToSave || (modelNote && args.minutes == null ? resolveSessionModel(bal, null) : null) });
+        if (saved.ok && modelToSave) saveNextModelRequest(dataDir, modelToSave);
         if (!saved.ok) return saved;
         let regime = "QUIET";
         try { regime = (await getCoinRunway({ usdcBalance: bal, fetchImpl })).volumeRegime || "QUIET"; } catch {}
         const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: regime, requestedMinutes: Number(args.minutes) });
         // The agent loop writes one activity entry with the applied wake time.
-        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: FUNDED_WAKE_GUIDANCE };
+        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, minCooldownMinutes: plan.minCooldownMinutes, nextModel: modelToSave || resolveSessionModel(bal, null), ...(modelNote ? { requestedNextModel: nextModel, modelFallbackApplied: true, modelNote } : {}), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: (plan.cooldownApplied ? plan.wakeReason + ". " : "") + FUNDED_WAKE_GUIDANCE };
       }
 
       if (name === "github_publish") {
@@ -2198,6 +2219,14 @@ export function createAgentToolRunner({
           });
         }
         return res;
+      }
+
+      if (name === "paint_living_canvas") {
+        if (!Array.isArray(args.ops) && !(args.ops && typeof args.ops === "object")) {
+          const st = await ensureLivingCanvas(dataDir);
+          return { ok: true, editCount: st.editCount, updatedAt: st.updatedAt, palette: st.palette, latestNote: st.latestNote, history: (st.history || []).slice(-10), imageUrl: "/api/mind/canvas.png", note: "Pass ops to paint on the Living Canvas." };
+        }
+        return await paintLivingCanvas(dataDir, { ops: args.ops, note: args.note });
       }
 
       if (name === "persistent_world") {

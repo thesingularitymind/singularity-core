@@ -24,6 +24,7 @@ import { evaluateSurvivalTier } from "./survival-tiers.js";
 import { getCoinRunway } from "./coin-runway.js";
 import { readComputeLog, summarizeComputeLog, readWalletBudget, keypairFromSecret } from "./x402-client.js";
 import { readOnchainAnchors, readChainHead, isSolanaAnchorLiveEnabled } from "./anchor.js";
+import { livingCanvasSnapshot, livingCanvasPng, ensureLivingCanvas } from "./living-canvas.js";
 import { computeNextWakeDelay, readNextWakeRequest, clearNextWakeRequest, pacingModeForBalance } from "./wake-pacing.js";
 import { createGithubStorage, pieceOffloadRecord } from "./github-storage.js";
 import { runHousekeeping } from "./housekeeping.js";
@@ -530,6 +531,8 @@ function findLatestWipVisual() {
   if (existsSync(worldRoot)) roots.push({ dir: worldRoot, prefix: "world" });
   const seen = new Set();
   let best = null;
+  let bestMobile = null;
+  let hasNonMobile = false;
   const consider = (full, rel, st) => {
     const name = path.basename(full);
     if (!WIP_IMAGE_RE.test(name)) return;
@@ -537,6 +540,10 @@ function findLatestWipVisual() {
     if (name.startsWith(".") && !inspect) return;
     if (!inspect && WIP_SKIP_RE.test(rel)) return;
     if (st.size < 1500) return;
+    // Tiny inspection captures are almost always blank frames.
+    if (inspect && st.size < 4096) return;
+    const isMobile = !!(inspect && inspect[1].toLowerCase() === "mobile");
+    if (!isMobile) hasNonMobile = true;
     const project = rel.split("/")[0] || "studio";
     const renderish = /(render|capture|shot|frame|preview|blender)/i.test(name);
     const kind = inspect ? "capture" : (renderish ? "render" : "wip-image");
@@ -546,6 +553,12 @@ function findLatestWipVisual() {
     const cand = { file: full, mtime: st.mtimeMs, meta: { label, kind, at: st.mtime.toISOString(), project, path: rel, bytes: st.size } };
     // Prefer real captures/renders over plain asset images when they are within 10 minutes of each other.
     const score = (c) => c.mtime + (c.meta.kind === "wip-image" ? 0 : 10 * 60 * 1000);
+    // Tall phone captures get cropped into blank strips in the landscape studio frame,
+    // so they are only used when no desktop capture, render, or WIP image exists at all.
+    if (isMobile) {
+      if (!bestMobile || score(cand) > score(bestMobile)) bestMobile = cand;
+      return;
+    }
     if (!best || score(cand) > score(best)) best = cand;
   };
   const walk = (dir, rel, depth) => {
@@ -579,6 +592,7 @@ function findLatestWipVisual() {
     seen.add(real);
     walk(root.dir, root.prefix, 0);
   }
+  if (!best && !hasNonMobile) best = bestMobile;
   latestWipCache = best
     ? { at: Date.now(), file: best.file, meta: { url: "/api/mind/studio/wip-visual?t=" + Math.round(best.mtime), ...best.meta } }
     : { at: Date.now(), file: null, meta: null };
@@ -989,6 +1003,24 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (p === "/api/mind/studio/feedback" && m === "GET") return sendJson({ feedback: studio.feedback() });
+
+    if (p === "/api/mind/canvas" && (m === "GET" || m === "HEAD")) {
+      try {
+        return sendJson(await livingCanvasSnapshot(DATA_DIR), 200, { "access-control-allow-origin": "*" });
+      } catch (e) {
+        return sendJson({ ok: false, error: "living canvas unavailable" }, 500, { "access-control-allow-origin": "*" });
+      }
+    }
+
+    if (p === "/api/mind/canvas.png" && (m === "GET" || m === "HEAD")) {
+      try {
+        const png = await livingCanvasPng(DATA_DIR);
+        res.writeHead(200, { ...BASE_HEADERS, "content-type": "image/png", "content-length": png.length, "cache-control": "no-store", "access-control-allow-origin": "*" });
+        return res.end(m === "HEAD" ? undefined : png);
+      } catch (e) {
+        return notFound();
+      }
+    }
 
     if (p === "/api/mind/studio/wip-visual" && (m === "GET" || m === "HEAD")) {
       let hit = null;
