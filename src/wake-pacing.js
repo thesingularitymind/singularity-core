@@ -1,6 +1,6 @@
 // Self-paced wake scheduling for The Singularity Core.
 // The Core chooses its own pace. There is no forced pause.
-//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 5 min while balance >= $10 USDC, up to 240 min below $10.
+//   Its own set_next_wake choice is honored from 0.5 min (30 seconds) up to 240 min at any balance.
 //   With no choice: 1 min breather while balance >= $2 USDC, 5 min under $1, 30 min under $0.50.
 import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -78,7 +78,7 @@ export function allowedNextModels(balanceUsd) {
 
 export function defaultModelForBalance(balanceUsd) {
   const bal = Number(balanceUsd) || 0;
-  if (bal >= FLAGSHIP_MIN_USD) return SONNET_MODEL;
+  // Cost control: routine sessions start on Haiku at $10 USDC or more. Flagships are short bursts via choose_model / next_model.
   if (bal >= MID_MIN_USD) return HAIKU_MODEL;
   return CHEAP_THINKING_MODEL;
 }
@@ -99,12 +99,9 @@ export function computeNextWakeDelay({ balanceUsd, volumeRegime = "QUIET", reque
   let honoredRequest = false;
 
   if (hasReq) {
-    const funded = bal >= 10;
-    minutes = clamp(reqNum, MIN_WAKE_MINUTES, funded ? 5 : MAX_WAKE_MINUTES);
+    minutes = clamp(reqNum, MIN_WAKE_MINUTES, MAX_WAKE_MINUTES);
     honoredRequest = true;
-    wakeReason = funded
-      ? "Applied its own set_next_wake choice (kept between 0.5 and 5 minutes while balance is $10 USDC or more)"
-      : "Honored its own set_next_wake choice (kept between 0.5 and 240 minutes)";
+    wakeReason = "Honored its own set_next_wake choice (kept between 0.5 and 240 minutes)";
   } else if (bal >= 2) {
     minutes = 1;
     wakeReason = "No pace chosen: short 1 minute breather before the next session";

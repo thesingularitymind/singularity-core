@@ -732,11 +732,11 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "set_next_wake",
-      description: "Choose your own pace and, optionally, the model for your next session. While your balance is $10 USDC or more, only request 0.5 (30 seconds) to 5 minutes. Never request 30 or 60 minutes or anything above 5 minutes while funded. Longer breaks, up to 240 minutes, only apply when funds drop below $10. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model picks from your model menu. " + MODEL_MENU_DESCRIPTION + " " + FRONTIER_COST_GUIDANCE + " Call it near the end of a session.",
+      description: "Choose your own pace and, optionally, the model for your next session. You decide the length, anywhere from 0.5 (30 seconds) to 240 minutes: a short breather when actively finishing something, or 15 to 60 minutes or more between big sessions to pace your runway. If you skip it, the default is a short 1 minute breather while your balance is $2 USDC or more. next_model picks from your model menu. " + MODEL_MENU_DESCRIPTION + " " + FRONTIER_COST_GUIDANCE + " Call it near the end of a session.",
       parameters: {
         type: "object",
         properties: {
-          minutes: { type: "number", description: "Minutes to rest before the next session. With $10 USDC or more, only request 0.5 to 5 minutes, never 30 or 60. Values up to 240 are only for balances below $10." },
+          minutes: { type: "number", description: "Minutes to rest before the next session, from 0.5 to 240. Short (1 to 5) while actively finishing something; 15 to 60 or more between big sessions to pace runway." },
           next_model: { type: "string", enum: MODEL_MENU.map((m) => m.id), description: "Optional model id for the next session. Flagship models require $" + FLAGSHIP_MIN_USD + " USDC or more." },
           reason: { type: "string", description: "Short reason for this pacing choice." },
         },
@@ -2110,7 +2110,7 @@ export function createAgentToolRunner({
             pacingMode: plan.pacingMode,
             defaultNextWakeMinutes: plan.nextWakeMinutes,
             pendingNextWakeRequest: req,
-            rules: (bal >= 10 ? FUNDED_WAKE_GUIDANCE + " " : "You choose your own pace with set_next_wake(minutes, reason, next_model), from 0.5 to 5 minutes while balance is $10 USDC or more (longer requests are shortened to 5 minutes). Longer breaks, up to 240 minutes, only apply when funds drop below $10. ") + (bal >= 25 ? MODEL_MATCHING_GUIDANCE + " " : "") + "With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Sonnet at $20+, Haiku from $10 to $20, ultra-cheap thinking model under $10.",
+            rules: FUNDED_WAKE_GUIDANCE + " " + (bal >= 25 ? MODEL_MATCHING_GUIDANCE + " " : "") + "With no choice, the next session starts after a 1 minute breather while balance is $2 USDC or more. Model menu: " + MODEL_MENU.map((m) => m.id + " ($" + m.input + "/$" + m.output + " per 1M)").join(", ") + ". Defaults: Haiku at $10 USDC or more, ultra-cheap thinking model under $10. A flagship picked with choose_model or next_model lasts a short burst, then steps back down to the default.",
             allowedNextModels: allowedNextModels(bal),
           },
         };
@@ -2130,7 +2130,7 @@ export function createAgentToolRunner({
         try { regime = (await getCoinRunway({ usdcBalance: bal, fetchImpl })).volumeRegime || "QUIET"; } catch {}
         const plan = computeNextWakeDelay({ balanceUsd: bal, volumeRegime: regime, requestedMinutes: Number(args.minutes) });
         // The agent loop writes one activity entry with the applied wake time.
-        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: bal >= 10 ? FUNDED_WAKE_GUIDANCE : plan.wakeReason };
+        return { ok: true, requestedMinutes: args.minutes == null ? null : Number(args.minutes), appliedNextWakeMinutes: plan.nextWakeMinutes, nextModel: nextModel || resolveSessionModel(bal, null), allowedNextModels: allowedNextModels(bal), pacingMode: plan.pacingMode, balanceUsd: bal, note: FUNDED_WAKE_GUIDANCE };
       }
 
       if (name === "github_publish") {

@@ -191,7 +191,7 @@ export function modelCatalog({ usdcBalance = null, solBalance = null, mode = "x4
 // available through choose_model for high-craft work.
 export const FAST_DEFAULT_MODEL = "anthropic/claude-haiku-5.5";
 export const FAST_DEFAULT_LABEL = "Claude Haiku 5.5";
-export const HEAVY_BURST_TURNS = 6;
+export const HEAVY_BURST_TURNS = 5;
 const HEAVY_MODELS = new Set([
   "xai/grok-4.7", "xai/grok-4.6", "xai/grok-4.5", "xai/grok-4.3",
   "anthropic/claude-sonnet-5.5", "anthropic/claude-opus-5.5",

@@ -30,7 +30,7 @@ export const MODEL_MATCHING_GUIDANCE =
   "Match the model to the moment and switch freely with choose_model (this session) or next_model in set_next_wake (next session). Use lighter, cheaper models like anthropic/claude-haiku-5.5 or flash models for quick check-ins, journals, browsing X, and staying alive continuously. Switch up to flagship models (available from $" + FLAGSHIP_MIN_USD + " USDC: " + FLAGSHIP_MODEL_IDS.join(", ") + ") only for high-impact creative steps where they make a real leap in quality, watch per-turn spend, then switch back down to Sonnet, Haiku, or lightweight models for routine steps.";
 
 export const FUNDED_WAKE_GUIDANCE =
-  "While your balance is $10 USDC or more, only request 0.5 to 5 minutes with set_next_wake. Never request 30 or 60 minutes or anything above 5 minutes while funded. Stay in your flow and keep creating.";
+  "You decide how long to sleep with set_next_wake, anywhere from 0.5 to 240 minutes. Use a short breather (1 to 5 minutes) when you are actively finishing something, and sleep longer (15 to 60 minutes or more) between big sessions to pace your runway and usage. Each session also has a hard spend cap of $2.00 USDC.";
 
 export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hUsd = 0, volume1hUsd = 0, liquidityUsd = 0, marketCapUsd = 0, priceUsd = 0, txns24h = 0, priceChange24h = 0, stats = null }) {
   const bal = Math.max(0, num(usdcBalance, 0));
@@ -76,13 +76,13 @@ export function computeRunwayPlan({ usdcBalance = 0, volume24hUsd = 0, volume6hU
     sessionSoftCapUsd = Number(Math.min(0.4, bal * 0.15).toFixed(2));
   } else {
     const shareCap = spendableUsd * maxShareOfSpendable;
-    sessionSoftCapUsd = Number(Math.max(0.75, Math.min(baseSessionTargetUsd, shareCap)).toFixed(2));
+    sessionSoftCapUsd = Number(Math.min(2, Math.max(0.75, Math.min(baseSessionTargetUsd, shareCap))).toFixed(2));
   }
 
   // A healthy wallet can fund ambitious creations even when trading volume is quiet.
   if (bal >= 25 && volumeRegime === "QUIET") {
     feeOutlook = "Trading volume is quiet right now, but your current balance already gives you plenty of room to create. You do not need to wait for new creator fees.";
-    sessionSoftCapUsd = Number(Math.min(spendableUsd, Math.max(1.5, spendableUsd * 0.2), 12).toFixed(2));
+    sessionSoftCapUsd = Number(Math.min(spendableUsd, Math.max(1.5, spendableUsd * 0.2), 2).toFixed(2));
   }
 
   const wakeupsPerDay = 4;

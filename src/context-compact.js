@@ -11,15 +11,23 @@
 //   - assistant tool_calls and their tool results always travel together, so pairing stays valid
 
 export const COMPACT_DEFAULTS = {
-  keepRecentTurns: 5,      // newest turn groups kept in the window
-  freshToolTurns: 2,       // newest turn groups whose tool results stay detailed
-  freshToolMaxChars: 5000, // cap for a detailed tool result
-  recentToolMaxChars: 2600,// cap for tool results in the recent window but older than freshToolTurns
-  oldArgMaxChars: 700,     // cap for tool-call arguments in recent-but-not-fresh groups
-  freshArgMaxChars: 24000,  // cap for tool-call arguments in the fresh groups
-  summaryMaxChars: 6000,   // rolling working-memory summary budget
-  maxWindowChars: 110000,  // hard ceiling on the serialized window (excluding system prompt)
+  keepRecentTurns: 4,      // newest turn groups kept in the window
+  freshToolTurns: 1,       // newest turn groups whose tool results stay detailed
+  freshToolMaxChars: 3500, // cap for a detailed tool result
+  recentToolMaxChars: 1400,// cap for tool results in the recent window but older than freshToolTurns
+  oldArgMaxChars: 400,     // cap for tool-call arguments in recent-but-not-fresh groups
+  freshArgMaxChars: 12000, // cap for tool-call arguments in the fresh groups
+  summaryMaxChars: 4000,   // rolling working-memory summary budget
+  maxWindowChars: 60000,   // hard ceiling on the serialized window (excluding system prompt)
 };
+
+// Inline base64 / data URIs are useless as text and expensive: replace long blobs with a short marker.
+export function stripBase64Blobs(s) {
+  return String(s ?? "")
+    .replace(/data:[\w.+-]+\/[\w.+-]+;base64,[A-Za-z0-9+/=]{200,}/g, (m) => "[data URI omitted, " + m.length + " chars]")
+    // Bare base64 only when it mixes upper, lower, and digits (plain repeated letters or code stay intact).
+    .replace(/[A-Za-z0-9+/]{600,}={0,2}/g, (m) => (/[a-z]/.test(m) && /[A-Z]/.test(m) && /[0-9]/.test(m)) ? "[base64 blob omitted, " + m.length + " chars]" : m);
+}
 
 const clip = (s, n) => {
   const t = String(s ?? "");
@@ -118,7 +126,7 @@ function compactGroup(g, { fresh, o }) {
   return g.map((m) => {
     if (m.role === "tool") {
       const info = calls.get(m.tool_call_id) || {};
-      const content = typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? "");
+      const content = stripBase64Blobs(typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""));
       if (!fresh) {
         if (content.startsWith("[compacted ")) return m;
         // Loaded skill playbooks are the craft rules: keep a generous slice even when older.

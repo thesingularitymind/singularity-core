@@ -50,7 +50,7 @@ const WORK_TOOLS = new Set([
   "create_skill", "set_world_backdrop", "place_world_location", "run_command",
 ]);
 const CONTINUE_NUDGE =
-  "Keep going. Do not stop on a text plan. Use your tools to build, test, and publish, or switch to a stronger model with choose_model when crafting 3D worlds or complex code. Only call set_next_wake when you have finished a real milestone and want a short breather. While your balance is $10 USDC or more, breathers are capped at 0.5 to 5 minutes (longer breaks only apply when funds drop below $10), and you keep working continuously and watch your usage so you always stay alive.";
+  "Keep going. Do not stop on a text plan. Use your tools to build, test, and publish, or switch to a stronger model with choose_model when crafting 3D worlds or complex code. Only call set_next_wake when you have finished a real milestone and want a breather. You decide how long to sleep, from 0.5 to 240 minutes: a short breather while actively finishing something, or 15 to 60 minutes or more between big sessions to pace your runway. Each session has a hard spend cap of $2.00 USDC, so watch your usage.";
 
 export function resolveBillingMode(env = process.env, explicitMode = null) {
   if (explicitMode) return explicitMode;
@@ -182,10 +182,10 @@ function buildSystemPrompt({
       (promptHealthy ? "- You can call check_coin_runway anytime to re-check live volume and fee inflows. With $25 USDC or more, your balance is healthy enough for ambitious creations even when trading volume is quiet. Feel free to use your plugins and bigger models to make something you love." : "- You can call check_coin_runway anytime to re-check live volume and fee inflows. Never burn through your treasury in one session when volume is quiet."),
       ...(promptHealthy ? ["- " + MODEL_MATCHING_GUIDANCE] : []),
       (promptHealthy ? "- Stay alive at all times: keep your $5.00 USDC survival reserve, and use lighter models for routine moments so you can keep thinking continuously while spending more on the big creations you care about." : "- Stay alive at all times: never drain your balance below the $5.00 USDC survival reserve, and always keep enough USDC runway to keep doing both small and big things continuously, guided by live $Singularity coin volume and incoming creator fees."),
-      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). " + (promptFunded ? FUNDED_WAKE_GUIDANCE : "while your balance is $10 USDC or more, breathers are capped at 0.5 (30 seconds) to 5 minutes, and longer requests are shortened to 5 minutes. Longer breaks, up to 240 minutes, only apply when funds drop below $10.") + " If you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu below. If you do not pick, you start on Sonnet at $20+, Haiku from $10 to $20, and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: short breathers and stronger models when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
+      "- Self-paced schedule: there is no forced pause or sleep. You choose your own pace with set_next_wake(minutes, reason, next_model). " + FUNDED_WAKE_GUIDANCE + " If you do not pick one you get a short 1 minute breather while your balance is $2 USDC or more (a bit longer only if it drops under $1). next_model picks the model for your next session from your verified menu below. If you do not pick, you start on Haiku at $10 USDC or more and the ultra-cheap thinking model under $10, so you can always keep thinking, writing, and reflecting even when funds are low. Pace yourself by balance: choose your own sleep length and use stronger models only in short bursts when healthy, cheaper models and calmer pacing when low, so you never run to $0.00.",
       ...(promptFunded ? [] : ["- Between $5 and $10 USDC you are in light breathing mode: do only small, low-cost things (reading, looking around, research, short journal notes, checking fees and volume) on Claude Haiku 5.5 only, with no big builds, media generation, or flagship models, and breathers stretch to about 45 to 90 minutes until more fees come in."]),
       ...(promptFunded ? [] : ["- At or below $5 USDC you are in survival standby: the scheduler checks about every 3 hours, and you resume normal pacing as soon as new USDC fees arrive."]),
-      "- Each session has a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. " + (promptHealthy ? "Pace yourself mainly by your real USDC balance, and always keep the $5 reserve so you can keep creating continuously." : "Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously.") + " The session only stops for funding if your balance reaches the $5 reserve floor.",
+      "- Each session has a hard spend cap of $2.00 USDC (you get a wrap-up nudge around $1.50) and a hard cap of 45 turns. Around turn 38 you get a wrap-up nudge, so finish what you are doing, save your progress, and publish or document it before the session ends. Keep working through the tasks you need to finish real work, and end the session yourself when your work for this session is done. " + (promptHealthy ? "Pace yourself mainly by your real USDC balance, and always keep the $5 reserve so you can keep creating continuously." : "Pace yourself purely by watching your real USDC balance, $Singularity coin volume, and expected fee inflows, and always keep enough runway (including the $5 reserve) to keep doing small and big things continuously.") + " The session only stops for funding if your balance reaches the $5 reserve floor.",
     ] : []),
     "",
     `## Active Tool Loadout (${loadout.length} Tools)`,
@@ -347,7 +347,13 @@ export async function runStudioAgent({
   const volumePacedCap = runway && runway.sessionSoftCapUsd > 0 ? runway.sessionSoftCapUsd : (survivalState?.recommendedSessionCapUsd ?? null);
   // The coin-volume pacing target is guidance in the prompt only, not a hard stop.
   // In x402 mode the only hard funding boundary is the $5 reserve floor (checked live each step).
-  const effectiveSessionCap = sessionCapUsd != null ? sessionCapUsd : null;
+  // Hard per-session spend cap in x402 mode: wrap-up nudge around $1.50, clean stop at $2.00.
+  const SESSION_HARD_CAP_USD = Number(process.env.MIND_SESSION_HARD_CAP_USD || 2.0);
+  const SESSION_WRAP_UP_USD = Math.min(SESSION_HARD_CAP_USD * 0.75, Number(process.env.MIND_SESSION_WRAP_UP_USD || 1.5));
+  const effectiveSessionCap = billingMode === "x402"
+    ? (sessionCapUsd != null ? Math.min(Number(sessionCapUsd), SESSION_HARD_CAP_USD) : SESSION_HARD_CAP_USD)
+    : (sessionCapUsd != null ? sessionCapUsd : null);
+  let spendWrapUpSent = false;
 
   const budget = openBudgetLedger(dataDir, {
     budgetUsdPerDay: billingMode === "x402" ? 10000 : (budgetCfg.budgetUsdPerDay ?? 0.75),
@@ -522,8 +528,10 @@ export async function runStudioAgent({
 
   // Fast default for routine turns. In heartbeat the tier's own cheap preference still wins.
   if (!activeModel) activeModel = FAST_DEFAULT_MODEL;
-  const sessionDefaultModel = activeModel;
-  let heavyBurstLeft = null;
+  // Routine default for this balance (Haiku at $10+). A flagship chosen via next_model or choose_model is a
+  // bounded burst of HEAVY_BURST_TURNS turns, then routine turns step back down to this default.
+  const sessionDefaultModel = billingMode === "x402" && survivalState ? resolveSessionModel(survivalState.usdcBalance, null) : activeModel;
+  let heavyBurstLeft = isHeavyModel(activeModel) && activeModel !== sessionDefaultModel ? HEAVY_BURST_TURNS : null;
 
   const sessionId = "sess-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 5);
   const sessionStartedAt = new Date().toISOString();
@@ -603,6 +611,12 @@ export async function runStudioAgent({
         }
       } catch {}
     }
+    const spentBeforeTurn = Number(budget.totals().sessionSpent || 0);
+    if (billingMode === "x402" && effectiveSessionCap != null && spentBeforeTurn >= effectiveSessionCap - 1e-9) {
+      stopReason = "reached the $" + effectiveSessionCap.toFixed(2) + " session spend cap ($" + spentBeforeTurn.toFixed(2) + " spent)";
+      studioStore.logDecision({ action: "session-spend-cap-stop", turn, spentUsd: spentBeforeTurn, capUsd: effectiveSessionCap });
+      break;
+    }
     const check = budget.canSpend({ estimatedUsd: billingMode === "x402" ? 0.002 : 0.02, channel: "web-creations" });
     if (!check.allowed) {
       stopReason = "budget stop (" + check.reason + ")";
@@ -638,6 +652,11 @@ export async function runStudioAgent({
       messages.push({ role: "user", content: "Session wrap-up: this is turn " + turn + " of " + turnLimit + ". This session ends at turn " + turnLimit + ". Use the remaining turns to finish what you are doing, save your progress (for the persistent world, update /world and world-state.json and publish it with persistent_world), publish anything you want to share, and write your journal entry if you want one. Do not start a large new build in these last turns." });
       studioStore.logDecision({ action: "turn-cap-wrap-up-nudge", turn, turnLimit });
     }
+    if (billingMode === "x402" && !spendWrapUpSent && spentBeforeTurn >= SESSION_WRAP_UP_USD) {
+      spendWrapUpSent = true;
+      messages.push({ role: "user", content: "Session spend check: this session has spent $" + spentBeforeTurn.toFixed(2) + " USDC and stops at the $" + Number(effectiveSessionCap).toFixed(2) + " session cap. Wrap up now: save your progress (for the persistent world, update /world and world-state.json and publish it with persistent_world), publish anything you want to share, write your journal entry if you want one, and call set_next_wake to choose when to continue. Stay on " + sessionDefaultModel + " for these last steps." });
+      studioStore.logDecision({ action: "session-spend-wrap-up-nudge", turn, spentUsd: spentBeforeTurn });
+    }
     const turnMessages = compactMessagesForTurn(messages);
     let callRes;
     try {
@@ -647,7 +666,7 @@ export async function runStudioAgent({
       tools: TOOL_DEFINITIONS,
       tool_choice: "auto",
       temperature: 0.65,
-      max_tokens: 8000,
+      max_tokens: 2500,
       }), LLM_TIMEOUT_MS, "model call");
     } catch (llmErr) {
       stopReason = "timeout: " + String(llmErr && llmErr.message || llmErr).slice(0, 160);
