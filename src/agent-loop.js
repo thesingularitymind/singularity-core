@@ -783,7 +783,7 @@ export async function runStudioAgent({
       tools: TOOL_DEFINITIONS,
       tool_choice: "auto",
       temperature: 0.65,
-      max_tokens: 2500,
+      max_tokens: 8000,
       }), LLM_TIMEOUT_MS, "model call");
     } catch (llmErr) {
       stopReason = "timeout: " + String(llmErr && llmErr.message || llmErr).slice(0, 160);

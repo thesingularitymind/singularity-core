@@ -1071,7 +1071,7 @@ export function createAgentToolRunner({
         const full = safeProjectPath(projectsRoot, args.path);
         // Never let a missing or empty content argument silently wipe a file to 0 bytes.
         if (typeof args.content !== "string" || args.content.length === 0) {
-          return { ok: false, path: args.path, error: "write_file needs a non-empty content string with the full file content. Nothing was written and the existing file was left unchanged. Call write_file again with the complete content." };
+          return { ok: false, path: args.path, error: "Your output was likely truncated, so write_file received no content. Nothing was written and the existing file was left unchanged. Write smaller files: split the content into several smaller modules or files and retry with non-empty content." };
         }
         mkdirSync(path.dirname(full), { recursive: true });
         writeFileSync(full, args.content, "utf8");
@@ -1082,7 +1082,7 @@ export function createAgentToolRunner({
         const projDir = safeProjectPath(projectsRoot, args.project);
         mkdirSync(projDir, { recursive: true });
         const cmd = String(args.command || "").trim();
-        if (!cmd) return { ok: false, error: "Empty command" };
+        if (!cmd) return { ok: false, error: "Empty command. Your output was likely truncated, so nothing ran. Use a shorter command or write smaller files." };
         for (const re of BLOCKED_CMD_PATTERNS) {
           if (re.test(cmd)) return { ok: false, error: `Command blocked by sandbox policy (${re.source.slice(0, 40)})` };
         }
